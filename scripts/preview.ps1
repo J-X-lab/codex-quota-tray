@@ -3,9 +3,9 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $project = Join-Path $root 'src\CodexQuota\CodexQuota.csproj'
 $output = Join-Path $root 'artifacts\v2-preview'
-$intermediate = Join-Path $root 'artifacts\build-preview-5'
+$intermediate = Join-Path $root 'artifacts\build-preview-6'
 $package = Join-Path $intermediate 'package'
-$name = 'CodexQuota-net8-x64-v2.0-preview.5.exe'
+$name = 'CodexQuota-net8-x64-v2.0-preview.6.exe'
 $target = Join-Path $output $name
 
 foreach ($path in @((Join-Path $root 'artifacts'), $output, $intermediate, $package, $target)) {
@@ -21,14 +21,14 @@ if (Test-Path -LiteralPath $target) {
 
 dotnet publish $project `
     -c Release -r win-x64 --self-contained false `
-    -p:Version=2.0.0-preview.5 -p:QuotaPreview=true `
+    -p:QuotaPreview=true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false `
     -p:EnableCompressionInSingleFile=false -p:NuGetAudit=false `
     --artifacts-path $intermediate -o $package
 
 if ($LASTEXITCODE -ne 0) { throw "Preview build failed: $LASTEXITCODE" }
 $file = Get-Item -LiteralPath (Join-Path $package 'CodexQuota.exe')
-if ($file.Length -eq 0 -or $file.VersionInfo.ProductVersion -notlike '2.0.0-preview.5*' -or
+if ($file.Length -eq 0 -or $file.VersionInfo.ProductVersion -notlike '2.0.0-preview.6*' -or
     (Get-ChildItem -LiteralPath $package -File -Filter '*.dll')) {
     throw 'Unexpected preview version or package contents.'
 }

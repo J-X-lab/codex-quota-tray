@@ -108,6 +108,41 @@ public class DashboardRenderTests
     }
 
     [Fact]
+    public void TodayChartsUseBeijingTimeForQuotaSamplesAndTheCurrentPartialHour()
+    {
+        var now = DateTimeOffset.Parse("2026-12-22T05:54:00Z");
+        const QuotaHistoryRange range = QuotaHistoryRange.Today;
+        var (start, end) = QuotaHistoryService.GetRange(range, now, TimeZoneInfo.Utc);
+        var samples = Enumerable.Range(0, 28).Select(i =>
+            new QuotaHistorySample(start.AddMinutes(30 * i).ToUniversalTime(), 22 + i * 2 / 3)).ToArray();
+        var overview = Example(DashPage.Overview, Pro) with
+        {
+            Now = now, QuotaRange = range,
+            QuotaPlot = PlotSeries.Quota(QuotaHistoryTrends.Create(samples), start, end, range.ChartTimeZone(TimeZoneInfo.Utc))
+        };
+        Assert.Equal("12/22 00:00", overview.QuotaPlot.Points[0].Stamp);
+        Assert.Equal("12/22 13:30", overview.QuotaPlot.Points[^1].Stamp);
+        var timeline = new UsageTimeline(LocalUsageRange.Today, now, TimeZoneInfo.Utc);
+        for (var hour = 7; hour <= 13; hour++)
+        {
+            var input = (hour * 17 % 9 + 1) * 100_000;
+            timeline.Add(new(Guid.NewGuid(), start.AddHours(hour), hour % 2 == 0 ? "gpt-5.4" : "gpt-5.4-mini",
+                new(input, input / 2, 5000, 2000, input + 5000, 1)));
+        }
+        var device = (overview with { Page = DashPage.Device }).WithLocal(timeline.Build(false));
+        Assert.Equal("13:00–13:54", new ChartProbe(PlotKind.Device, 13, true).Stamp(device));
+        using var scene = BackgroundSettingsService.LoadDefaultCover(daylight: false);
+        foreach (var state in new[] { overview, device })
+        {
+            var layout = DashboardLayout.Build(state);
+            Assert.True(Assert.Single(layout.Targets, b => b.Title == "今日").Selected);
+            using var view = DashboardRenderer.Render(state, layout, ResolvedTheme.Dark, 1f, scene,
+                BackgroundSettingsService.DefaultOverlayPercent, usingDefault: true);
+            Save(view, $"Today-{state.Page}");
+        }
+    }
+
+    [Fact]
     public void PreviewUsesTheActualRendererForLightDarkAndFilteredModel()
     {
         var demo = Plus with { Benefits = new("Plus", null, 1, Now.AddDays(2)) };

@@ -96,7 +96,9 @@ public sealed class TrayIntegrationTests
             using var test = new Fixture();
             Pump(() => test.Surface.State?.Text == "72");
             var shell = test.Surface;
-            Assert.Equal(["刷新间隔", "外观", "概览图表", "账号登录…", "退出"], shell.MenuLabels);
+            Assert.Equal(["刷新间隔", "外观", "概览图表", "设置", "账号登录…", "退出"], shell.MenuLabels);
+            Assert.True(shell.Item("设置", "检查更新…").Enabled);
+            Assert.True(shell.Item("设置", "从 GitHub 源码更新…").Enabled);
             Assert.True(shell.Item("外观", "背景图设置…").Available);
             Assert.True(shell.Item("外观", "跟随系统").Available);
             var charts = shell.Item("概览图表").DropDownItems.OfType<ToolStripMenuItem>().ToArray();
@@ -105,6 +107,8 @@ public sealed class TrayIntegrationTests
             Assert.True(shell.Item("概览图表", "额度窗口").Available);
             shell.Item("概览图表", "额度窗口", "周额度").PerformClick();
             Assert.Equal(QuotaHistoryWindowMode.Weekly, test.Settings.QuotaWindowMode);
+            shell.Item("概览图表", "额度范围", "今日").PerformClick();
+            Assert.Equal(QuotaHistoryRange.Today, test.Settings.QuotaRange);
             shell.Item("概览图表", "额度范围", "6 小时").PerformClick();
             shell.Item("概览图表", "Token 范围", "90 天").PerformClick();
             Assert.Equal(QuotaHistoryRange.Hours6, test.Settings.QuotaRange);
@@ -211,6 +215,9 @@ public sealed class TrayIntegrationTests
             var panel = Assert.IsType<DashboardForm>(app.ActivePanel);
             Pump(() => panel.State.Cloud.Total > 0);
             panel.Execute(DashAction.Weekly);
+            panel.Execute(DashAction.QuotaToday);
+            Assert.Equal(QuotaHistoryRange.Today, test.Settings.QuotaRange);
+            Assert.True(Assert.Single(panel.LayoutMap.Targets, t => t.Title == "今日").Selected);
             panel.Execute(DashAction.QuotaWeek);
             panel.Execute(DashAction.CloudQuarter);
             Assert.Equal(QuotaHistoryWindowMode.Weekly, test.Settings.QuotaWindowMode);
@@ -374,6 +381,7 @@ public sealed class TrayIntegrationTests
         public void Start(ContextMenuStrip menu) => _menu = menu;
         public void SetIcon(QuotaVisualState state) { State = state; Renders++; }
         public void SetTooltip(string text) { Assert.InRange(text.Length, 1, 63); }
+        public void NotifyUpdated() { }
         internal void Click() => Toggle?.Invoke();
         public void Dispose() { }
         internal string[] MenuLabels => _menu!.Items.OfType<ToolStripMenuItem>()

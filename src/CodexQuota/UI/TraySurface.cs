@@ -8,6 +8,7 @@ internal interface ITraySurface : IDisposable
     void Start(ContextMenuStrip menu);
     void SetIcon(QuotaVisualState state);
     void SetTooltip(string text);
+    void NotifyUpdated();
 }
 
 internal sealed class TraySurface : ITraySurface
@@ -38,6 +39,8 @@ internal sealed class TraySurface : ITraySurface
     }
 
     public void SetTooltip(string text) => _icon.Text = text;
+
+    public void NotifyUpdated() => _icon.ShowBalloonTip(3000, "Codex 额度", "更新完成，已重新启动。", ToolTipIcon.Info);
 
     public void Dispose()
     {

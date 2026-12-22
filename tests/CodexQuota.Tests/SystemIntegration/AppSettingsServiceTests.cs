@@ -41,7 +41,7 @@ public sealed class AppSettingsServiceTests
         service.SetShowUsageHistory(false);
         service.SetUsageRange(UsageHistoryRange.Days90);
         service.SetShowQuotaHistory(false);
-        service.SetQuotaRange(QuotaHistoryRange.Today9To20);
+        service.SetQuotaRange(QuotaHistoryRange.Today);
         service.SetQuotaWindowMode(QuotaHistoryWindowMode.Weekly);
         var reloaded = new AppSettingsService(store);
 
@@ -50,8 +50,17 @@ public sealed class AppSettingsServiceTests
         Assert.False(reloaded.ShowUsageHistory);
         Assert.Equal(UsageHistoryRange.Days90, reloaded.UsageRange);
         Assert.False(reloaded.ShowQuotaHistory);
-        Assert.Equal(QuotaHistoryRange.Today9To20, reloaded.QuotaRange);
+        Assert.Equal(QuotaHistoryRange.Today, reloaded.QuotaRange);
         Assert.Equal(QuotaHistoryWindowMode.Weekly, reloaded.QuotaWindowMode);
+    }
+
+    [Fact]
+    public void Constructor_ReadsPreviousWorkHoursAsTodayWithoutRewritingSettings()
+    {
+        var store = new FakeStore { Values = { ["QuotaRange"] = "Today9To20" } };
+        var settings = new AppSettingsService(store);
+        Assert.Equal(QuotaHistoryRange.Today, settings.QuotaRange);
+        Assert.Equal("Today9To20", store.Values["QuotaRange"]);
     }
 
     [Fact]

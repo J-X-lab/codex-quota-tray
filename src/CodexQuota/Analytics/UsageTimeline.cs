@@ -1,3 +1,5 @@
+using CodexQuota.Domain;
+
 namespace CodexQuota.Analytics;
 
 internal sealed class UsageTimeline
@@ -18,13 +20,15 @@ internal sealed class UsageTimeline
     public UsageTimeline(LocalUsageRange range, DateTimeOffset now, TimeZoneInfo zone)
     {
         _range = range;
-        _zone = zone;
-        _now = TimeZoneInfo.ConvertTime(now, zone);
+        _zone = range is LocalUsageRange.Today or LocalUsageRange.Days7 or LocalUsageRange.Days30
+            ? BeijingTime.Zone : zone;
+        _now = TimeZoneInfo.ConvertTime(now, _zone);
         _starts = range switch
         {
             LocalUsageRange.Hour1 => Rolling(60, 1),
             LocalUsageRange.Hours6 => Rolling(36, 10),
             LocalUsageRange.Hours24 => Rolling(24, 60),
+            LocalUsageRange.Today => Today(),
             LocalUsageRange.Days7 => Calendar(7),
             LocalUsageRange.Days30 => Calendar(30),
             _ => throw new ArgumentOutOfRangeException(nameof(range))
@@ -69,13 +73,15 @@ internal sealed class UsageTimeline
             .Select(i => TimeZoneInfo.ConvertTime(_now.AddMinutes((i - count) * minutes), _zone))
             .ToArray();
 
+    private DateTimeOffset[] Today()
+    {
+        var midnight = BeijingTime.StartOfDay(_now);
+        return Enumerable.Range(0, _now.Hour + 1).Select(i => midnight.AddHours(i)).ToArray();
+    }
+
     private DateTimeOffset[] Calendar(int days)
     {
-        var date = _now.Date.AddDays(1 - days);
-        return Enumerable.Range(0, days).Select(i =>
-        {
-            var local = date.AddDays(i);
-            return new DateTimeOffset(local, _zone.GetUtcOffset(local));
-        }).ToArray();
+        var first = BeijingTime.StartOfDay(_now).AddDays(1 - days);
+        return Enumerable.Range(0, days).Select(i => first.AddDays(i)).ToArray();
     }
 }

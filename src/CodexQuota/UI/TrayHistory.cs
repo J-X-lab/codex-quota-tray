@@ -75,7 +75,7 @@ public sealed partial class TrayApplicationContext
             var trend = await _history.GetTrendAsync(_accountKey, range, now, TimeZoneInfo.Local,
                 duration, cancellationToken: request.Token, pinnedUtcTicks: pinned).ConfigureAwait(false);
             var (start, end) = QuotaHistoryService.GetRange(range, now, TimeZoneInfo.Local);
-            var series = PlotSeries.Quota(trend, start, end);
+            var series = PlotSeries.Quota(trend, start, end, range.ChartTimeZone(TimeZoneInfo.Local));
             Post(() =>
             {
                 if (!PanelVisible || generation != _trendGeneration) return;

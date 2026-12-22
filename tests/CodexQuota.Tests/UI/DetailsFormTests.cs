@@ -387,7 +387,7 @@ public sealed class DetailsFormTests
                 usage,
                 UsageHistoryRange.Days7,
                 quota,
-                QuotaHistoryRange.Today9To20,
+                QuotaHistoryRange.Today,
                 TimeZoneInfo.Utc,
                 "5 小时额度");
 

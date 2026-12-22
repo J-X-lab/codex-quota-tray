@@ -80,21 +80,67 @@ public sealed class LocalUsageServiceTests
         Assert.False(report.IsPartial);
     }
 
+    [Fact]
+    public async Task Today_BucketsByBeijingHourAndFiltersTotalsAndModelsAtMidnight()
+    {
+        using var files = new UsageFixture();
+        // Fixture time is 23:07 in Beijing.
+        const int midnight = -(23 * 60 + 7);
+        files.Write(Usage("yesterday", midnight - 1, "old") + Usage("first", midnight, "first") +
+            Usage("second", midnight + 60, "first") + Usage("last", 0, "last") + Usage("future", 1));
+        var service = files.Service(TimeZoneInfo.Utc);
+        var report = await service.ReadAsync(LocalUsageRange.Today);
+
+        Assert.Equal(TimeSpan.FromHours(8), report.AsOf.Offset);
+        Assert.Equal(24, report.Buckets.Count);
+        Assert.Equal(Now.AddMinutes(midnight), report.Buckets[0].Start);
+        Assert.Equal(Enumerable.Range(0, 24), report.Buckets.Select(b => b.Start.Hour));
+        Assert.All(report.Buckets, b => Assert.Equal(0, b.Start.Minute));
+        Assert.Equal(3, report.Totals.Responses);
+        Assert.Equal(300, report.Totals.Total);
+        Assert.Equal(100, report.Buckets[0].Totals.Total);
+        Assert.Equal(100, report.Buckets[1].Totals.Total);
+        Assert.Equal(100, report.Buckets[^1].Totals.Total);
+        Assert.Equal(["first", "last"], report.Models.Select(m => m.Model));
+        Assert.Equal(200, report.ForModel(report.Models[0]).Buckets.Sum(b => b.Totals.Total));
+        Assert.Equal(4, (await service.ReadAsync(LocalUsageRange.Hours24)).Totals.Responses);
+    }
+
+    [Fact]
+    public void Today_AtBeijingMidnightHasOneBucketAndExcludesYesterday()
+    {
+        var now = DateTimeOffset.Parse("2026-12-31T16:00:00Z");
+        var timeline = new UsageTimeline(LocalUsageRange.Today, now, TimeZoneInfo.Utc);
+        var counts = new TokenTotals(1, 0, 1, 0, 2, 1);
+        timeline.Add(new(Guid.NewGuid(), now.AddTicks(-1), "yesterday", counts));
+        timeline.Add(new(Guid.NewGuid(), now, "today", counts));
+        var report = timeline.Build(false);
+        var bucket = Assert.Single(report.Buckets);
+        Assert.Equal(now, bucket.Start);
+        Assert.Equal(new DateTime(2027, 1, 1), bucket.Start.DateTime);
+        Assert.Equal(counts, bucket.Totals);
+        Assert.Equal("today", Assert.Single(report.Models).Model);
+    }
+
     [Theory]
     [InlineData(LocalUsageRange.Days7, 7)]
     [InlineData(LocalUsageRange.Days30, 30)]
-    public async Task CalendarRanges_StartAtLocalMidnight_AndIncludeLongRunningThreads(
+    public async Task CalendarRanges_StartAtBeijingMidnight_AndIncludeLongRunningThreads(
         LocalUsageRange range, int count)
     {
         using var files = new UsageFixture();
         var zone = TimeZoneInfo.CreateCustomTimeZone("Test+9", TimeSpan.FromHours(9), "+9", "+9");
-        var offset = -(count - 1) * 1440 - 7;
+        var offset = -(count - 1) * 1440 - (23 * 60 + 7);
         files.Write(Usage("early", offset - 1) + Usage("first", offset) + Usage("latest", -1));
         var report = await files.Service(zone).ReadAsync(range);
 
         Assert.Equal(count, report.Buckets.Count);
         Assert.Equal(Now.AddMinutes(offset), report.Buckets[0].Start);
-        Assert.All(report.Buckets, b => Assert.Equal(0, b.Start.Hour));
+        Assert.All(report.Buckets, b =>
+        {
+            Assert.Equal(TimeSpan.FromHours(8), b.Start.Offset);
+            Assert.Equal(TimeSpan.Zero, b.Start.TimeOfDay);
+        });
         Assert.Equal(2, report.Totals.Responses);
         Assert.Equal(100, report.Buckets[^1].Totals.Total);
     }

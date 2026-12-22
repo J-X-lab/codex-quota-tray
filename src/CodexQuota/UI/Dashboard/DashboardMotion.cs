@@ -1,5 +1,6 @@
 using System.Drawing.Imaging;
 using CodexQuota.Analytics;
+using CodexQuota.Domain;
 
 namespace CodexQuota.UI.Dashboard;
 
@@ -60,8 +61,12 @@ internal sealed partial class DashboardForm
             ClockTick?.Invoke();
         }
         if (State.Page == DashPage.Device && _reading == null &&
-            Environment.TickCount64 - _lastDeviceRefresh >= 60_000) LoadDevice(State.LocalRange);
+            (Environment.TickCount64 - _lastDeviceRefresh >= 60_000 || IsPreviousDay(now)))
+            LoadDevice(State.LocalRange);
     }
+
+    private bool IsPreviousDay(DateTimeOffset now) =>
+        State.Device is { Range: LocalUsageRange.Today } report && report.AsOf < BeijingTime.StartOfDay(now);
 
     internal void RefreshDevice()
     {
@@ -81,7 +86,7 @@ internal sealed partial class DashboardForm
         using var request = new CancellationTokenSource();
         _reading = request;
         var generation = _deviceGeneration;
-        var keep = range == State.LocalRange;
+        var keep = range == State.LocalRange && !IsPreviousDay(DateTimeOffset.UtcNow);
         Update(s => s with
         {
             LocalRange = range,

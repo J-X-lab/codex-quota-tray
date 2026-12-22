@@ -6,7 +6,8 @@ public enum LocalUsageRange
     Hours6,
     Hours24,
     Days7,
-    Days30
+    Days30,
+    Today
 }
 
 /// <summary>Device-wide statistics from local rollouts, not an account balance or a billing estimate.</summary>
@@ -18,6 +19,8 @@ public sealed record LocalUsageReport(
     IReadOnlyList<ModelUsage> Models,
     bool IsPartial)
 {
+    internal bool HasDailyBuckets => Range is LocalUsageRange.Days7 or LocalUsageRange.Days30;
+
     internal LocalUsageReport ForModel(ModelUsage model) => this with
     {
         Totals = model.Totals,

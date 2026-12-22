@@ -17,7 +17,7 @@ internal static partial class DashboardRenderer
         {
             var empty = plot.Kind switch
             {
-                PlotKind.Quota when s.QuotaRange == QuotaHistoryRange.Today9To20 => "今日 9:00–20:00 暂无采样",
+                PlotKind.Quota when s.QuotaRange == QuotaHistoryRange.Today => "今日暂无采样",
                 PlotKind.Quota => "等待本地采样",
                 PlotKind.Account when s.CloudPending => "正在同步日统计…",
                 PlotKind.Account when s.CloudUnavailable => "账号日统计暂不可用",
@@ -67,7 +67,7 @@ internal static partial class DashboardRenderer
         {
             LocalUsageRange.Hour1 => "每分钟",
             LocalUsageRange.Hours6 => "每 10 分钟",
-            LocalUsageRange.Hours24 => "每小时",
+            LocalUsageRange.Hours24 or LocalUsageRange.Today => "每小时",
             _ => "每天"
         };
         d.Label(step, 215, y + 6, 152, 29, 12, d.C.Muted, false, Right);
@@ -83,10 +83,22 @@ internal static partial class DashboardRenderer
         {
             var (start, end) = QuotaHistoryService.GetRange(s.QuotaRange, s.Now, TimeZoneInfo.Local);
             var fmt = s.QuotaRange is QuotaHistoryRange.Days7 or QuotaHistoryRange.Days30 ? "MM/dd" : "HH:mm";
-            left = start.ToLocalTime().ToString(fmt);
-            right = end.ToLocalTime().ToString(fmt);
+            left = start.ToString(fmt);
+            right = end.ToString(fmt);
             middle = s.Resets > 0 ? $"{s.Resets} 次重置" :
-                (start + (end - start) / 2).ToLocalTime().ToString(fmt);
+                TimeZoneInfo.ConvertTime(start + (end - start) / 2,
+                    s.QuotaRange.ChartTimeZone(TimeZoneInfo.Local)).ToString(fmt);
+            if (s.QuotaRange == QuotaHistoryRange.Today)
+            {
+                if (middle == left || middle == right) middle = "";
+                if (left == right) right = "";
+            }
+        }
+        else if (kind == PlotKind.Device && s.Device is { Range: LocalUsageRange.Today } today)
+        {
+            var asOf = today.AsOf.ToString("HH:mm");
+            right = asOf == left ? "" : asOf;
+            if (points.Count < 3) middle = "";
         }
         d.Label(left, r.Left, r.Bottom + 3, 86, 19, 11, d.C.Muted, latin: true);
         d.Label(right, r.Right - 86, r.Bottom + 3, 86, 19, 11, d.C.Muted, false, Right, true);

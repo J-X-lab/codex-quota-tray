@@ -212,51 +212,38 @@ public sealed class QuotaHistoryServiceTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
-    [Fact]
-    public void TodayNineToTwenty_UsesLocalDayAndStopsAtTwenty()
+    [Theory]
+    [InlineData("2026-07-14T13:30:00Z", "2026-07-14T00:00:00+08:00")]
+    [InlineData("2026-07-14T16:00:00Z", "2026-07-15T00:00:00+08:00")]
+    [InlineData("2026-12-31T19:15:00Z", "2027-01-01T00:00:00+08:00")]
+    public void Today_UsesBeijingMidnightThroughNowRegardlessOfMachineZone(string timestamp, string midnight)
     {
-        var timeZone = TimeZoneInfo.CreateCustomTimeZone(
-            "Test UTC+8",
-            TimeSpan.FromHours(8),
-            "Test UTC+8",
-            "Test UTC+8");
-        var now = new DateTimeOffset(2026, 7, 14, 21, 30, 0, TimeSpan.FromHours(8));
-
-        var range = QuotaHistoryService.GetRange(
-            QuotaHistoryRange.Today9To20,
-            now,
-            timeZone);
-
-        Assert.Equal(
-            new DateTimeOffset(2026, 7, 14, 9, 0, 0, TimeSpan.FromHours(8)),
-            range.Start);
-        Assert.Equal(
-            new DateTimeOffset(2026, 7, 14, 20, 0, 0, TimeSpan.FromHours(8)),
-            range.End);
+        var now = DateTimeOffset.Parse(timestamp);
+        var range = QuotaHistoryService.GetRange(QuotaHistoryRange.Today, now, TimeZoneInfo.Utc);
+        Assert.Equal(DateTimeOffset.Parse(midnight), range.Start);
+        Assert.Equal(now, range.End);
+        Assert.Equal(TimeSpan.FromHours(8), range.Start.Offset);
+        Assert.Equal(TimeSpan.FromHours(8), range.End.Offset);
     }
 
     [Fact]
-    public void TodayNineToTwenty_IsEmptyBeforeNine()
+    public async Task Today_IncludesBothEndpointsAndStartsANewTrendAtBeijingMidnight()
     {
-        var timeZone = TimeZoneInfo.CreateCustomTimeZone(
-            "Test UTC+8 early",
-            TimeSpan.FromHours(8),
-            "Test UTC+8 early",
-            "Test UTC+8 early");
-        var now = new DateTimeOffset(2026, 7, 14, 8, 0, 0, TimeSpan.FromHours(8));
+        var midnight = DateTimeOffset.Parse("2026-07-14T16:00:00Z");
+        var now = midnight.AddMinutes(5);
         var service = new QuotaHistoryService(
             Path.Combine(_directory, "early.jsonl"),
             new FixedTimeProvider(now));
-        service.Record("account", CreateSnapshot(now.AddMinutes(-1), 30));
+        service.Record("account", CreateSnapshot(midnight.AddSeconds(-1), 20));
+        service.Record("account", CreateSnapshot(midnight, 30));
+        service.Record("account", CreateSnapshot(now, 32));
+        service.Record("account", CreateSnapshot(now.AddSeconds(1), 40));
 
-        var samples = service.GetSamples(
-            "account",
-            QuotaHistoryRange.Today9To20,
-            now,
-            timeZone,
-            windowDurationMinutes: 10080);
-
-        Assert.Empty(samples);
+        var trend = await service.GetTrendAsync("account", QuotaHistoryRange.Today, now, TimeZoneInfo.Utc, 10080);
+        Assert.Equal([30, 32], trend.Points.Select(sample => sample.UsedPercent));
+        Assert.Equal(2, trend.UsagePercent);
+        var rolling = service.GetSamples("account", QuotaHistoryRange.Hours24, now, TimeZoneInfo.Utc, 10080);
+        Assert.Equal([20, 30, 32], rolling.Select(sample => sample.UsedPercent));
     }
 
     public void Dispose()

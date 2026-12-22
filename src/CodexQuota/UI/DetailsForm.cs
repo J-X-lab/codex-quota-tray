@@ -359,7 +359,11 @@ public sealed class DetailsForm : Form
         }).ToArray();
         _usageChart.SetData("Token 日用量", $"{usageDays}天", points, Color.FromArgb(59, 130, 246), percentageScale: false, FormatTokens, (DateTimeOffset timestamp) => TimeZoneInfo.ConvertTime(timestamp, timeZone).ToString("MM-dd"), "暂无历史数据", showLatestValue: false);
         HistoryChartPoint[] points2 = quotaSamples.Select((QuotaHistorySample sample) => new HistoryChartPoint(sample.ObservedAt, sample.UsedPercent)).ToArray();
-        _quotaChart.SetData($"{quotaWindowName}使用", GetQuotaRangeLabel(quotaRange), points2, Color.FromArgb(22, 163, 74), percentageScale: true, (double value) => $"{value:0}%", (DateTimeOffset timestamp) => TimeZoneInfo.ConvertTime(timestamp, timeZone).ToString("MM-dd HH:mm"), "等待本地采样", summaryValue: rangeUsage ?? QuotaHistoryTrends.Create(quotaSamples).UsagePercent);
+        var quotaZone = quotaRange.ChartTimeZone(timeZone);
+        _quotaChart.SetData($"{quotaWindowName}使用", GetQuotaRangeLabel(quotaRange), points2,
+            Color.FromArgb(22, 163, 74), percentageScale: true, value => $"{value:0}%",
+            timestamp => TimeZoneInfo.ConvertTime(timestamp, quotaZone).ToString("MM-dd HH:mm"),
+            "等待本地采样", summaryValue: rangeUsage ?? QuotaHistoryTrends.Create(quotaSamples).UsagePercent);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -591,7 +595,7 @@ public sealed class DetailsForm : Form
     {
         return range switch
         {
-            QuotaHistoryRange.Today9To20 => "今日 9–20点",
+            QuotaHistoryRange.Today => "今日",
             QuotaHistoryRange.Hour1 => "1小时",
             QuotaHistoryRange.Hours6 => "6小时",
             QuotaHistoryRange.Hours24 => "24小时",

@@ -1,11 +1,41 @@
 using System.Diagnostics;
 using CodexQuota.Codex;
+using CodexQuota.SystemIntegration;
 
 namespace CodexQuota.UI;
 
 public sealed partial class TrayApplicationContext
 {
     private event Action<ResolvedTheme>? ThemeChanged;
+
+    internal void NotifyUpdated() => Post(_tray.NotifyUpdated);
+
+    private void UpdateFromGitHub(bool fromSource)
+    {
+        if (_shuttingDown || !_updateMenuItem.Enabled) return;
+        _updateMenuItem.Enabled = false;
+        _panel?.Hide();
+        try
+        {
+            var target = UpdateInstaller.CurrentExecutable();
+            using var source = new GitHubUpdate(GitHubUpdate.Portable, _preview, fromSource ? null : new GitHubReleases());
+            using var dialog = new GitHubUpdateForm(_theme, target, source, _lifetime.Token);
+            ThemeChanged += dialog.ApplyTheme;
+            DialogResult result;
+            try { result = dialog.ShowDialog(); }
+            finally { ThemeChanged -= dialog.ApplyTheme; }
+            if (result == DialogResult.OK && !_shuttingDown) _exitMenuItem.PerformClick();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            if (!_shuttingDown)
+                MessageBox.Show(e.Message, "无法更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            if (!_shuttingDown) _updateMenuItem.Enabled = true;
+        }
+    }
 
     private void ConfigureBackground()
     {

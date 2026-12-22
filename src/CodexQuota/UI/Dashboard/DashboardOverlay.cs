@@ -7,10 +7,10 @@ internal sealed record ChartProbe(PlotKind Kind, int Index, bool Locked, long? A
     internal string Stamp(DashboardState state)
     {
         var stamp = state.Series(Kind).Points[Index].Stamp;
-        if (Kind != PlotKind.Device || state.Device is not { Range: < LocalUsageRange.Days7 } report)
+        if (Kind != PlotKind.Device || state.Device is not { HasDailyBuckets: false } report)
             return stamp;
         var end = Index + 1 < report.Buckets.Count ? report.Buckets[Index + 1].Start : report.AsOf;
-        return $"{stamp}–{end.LocalDateTime:HH:mm}";
+        return $"{stamp}–{end:HH:mm}";
     }
 }
 

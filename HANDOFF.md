@@ -12,7 +12,7 @@
 
 v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样以及 Pro 的单周额度适配。历史构建保存在本地 `artifacts` 目录。后续未经用户明确要求发布，不要覆盖当前版本。
 
-当前源码为 **v2.0 Preview 5**。预览 EXE 位于 `artifacts\v2-preview\CodexQuota-net8-x64-v2.0-preview.5.exe`，不替换正式程序、不修改 Windows 启动项。预览与正式程序共享单实例、注册表、背景、登录态和历史文件，并非独立账号沙箱。通过托盘菜单“外观 → 经典布局”可恢复旧版表现。使用方式与快捷键见 README。
+当前源码为 **v2.0 Preview 6**。运行 `scripts\package-release.ps1` 后，两个单文件 EXE 位于 `artifacts\releases\v2.0.0-preview.6\`。预览与正式程序共享单实例、注册表、背景、登录态和历史文件。预览程序不修改 Windows 启动项。通过托盘菜单“外观 → 经典布局”可恢复旧版表现。使用方式与快捷键见 README。
 
 ## 2. 当前功能
 
@@ -33,13 +33,15 @@ v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样
 - 新版 Token 柱悬停时高亮该列并在标题栏显示日期或时间段和简写值，单击锁定显示精确整数；额度读数放在横轴。切换时间范围或账号会清除相应锁点，刷新时尽量保留原时间。
 - Windows 支持时使用原生 DWM 圆角，不支持时使用 WinForms Region 回退。
 - 支持 Codex `account/usage/read` Token 日用量曲线；缺失日期补零。
-- 支持每次本地采样的额度使用曲线，范围包括今日 9:00–20:00、1/6/24 小时、7/30 天。
+- 支持每次本地采样的额度使用曲线，范围包括今日、1/6/24 小时、7/30 天。原有 `Today9To20` 设置自动按“今日”读取。
+- 额度概览与本机分析的“今日”共用北京时间（UTC+8）00:00 至今的范围。本机今日按整点分组，7/30 天按北京时间自然日分组。账号日用量只有服务端日期，沿用原日期。
 - Plus 同时保存 5 小时和周额度样本，可在图表顶部切换（经典布局：托盘右键“概览图表 → 额度窗口”）；选择会持久化。Pro 只有周额度时隐藏该子菜单并固定显示周曲线，且不会覆盖用户原有的 Plus 偏好。
 - 曲线窗口只影响历史查询和图表标题；托盘图标、主卡大数字和主进度条始终继续跟随 app-server 的主窗口。
 - 额度使用曲线右上角显示所选范围内的累计使用百分比；额度重置导致曲线回落时，按“重置前增量 + 新窗口已使用”继续累计。
 - 面板不再重复托盘设置菜单；两种布局均可用刷新按钮、F5 或 Ctrl+R 手动刷新。
 - 支持通过 Codex app-server 启动 ChatGPT 登录；运行组件按 PATH CLI、注册的 Windows Codex 桌面版、官方编辑器插件的顺序查找。
 - 正式版首次运行默认开启开机启动，可从右键菜单关闭；预览版跳过注册及设置入口。
+- 托盘“设置”中有两个手动更新入口。“检查更新…”匿名查询打包时指定的公开 GitHub Releases；“从 GitHub 源码更新…”使用本机 Git 权限克隆默认分支并在独立目录编译。更新只作用于当前单文件 EXE。私有源码可搭配公开发布包仓库，详见 README。
 
 ## 3. 关键用户决定
 
@@ -90,6 +92,7 @@ Codex app-server 方法：
 - `src\CodexQuota\Codex\CodexCommandResolver.cs`：查找 CLI 或官方插件内的 Codex 可执行文件。
 - `src\CodexQuota\Refresh\RefreshCoordinator.cs`：两次重试策略。
 - `src\CodexQuota\SystemIntegration\AppSettingsService.cs`：右键菜单设置持久化。
+- `src\CodexQuota\UI\GitHubUpdateForm.cs` 和 `SystemIntegration\GitHubUpdate.cs`、`GitHubReleases.cs`、`UpdateInstaller.cs`：确认更新、隔离打包或下载校验、备份及重启。备份进程以专用参数启动，只执行替换逻辑，不创建托盘。它与原程序握手后等待“退出”完成，再替换并启动新版本。
 - `src\CodexQuota\SystemIntegration\QuotaHistoryWindowSelector.cs`：按窗口时长解析 5 小时/周额度的有效曲线选择和菜单可用状态。
 - `src\CodexQuota\SystemIntegration\QuotaHistoryService.cs`：本地额度曲线采样。
 
@@ -114,7 +117,7 @@ Codex app-server 方法：
 dotnet test .\CodexQuota.sln -c Release -p:NuGetAudit=false
 ```
 
-本次 Release 全量 410 项测试通过（行覆盖 90.87%，分支覆盖 84.61%），Preview 5 框架依赖配置也通过 410 项。托盘使用内存替身；涉及焦点的 WinForms 测试在 Desktop 集合内串行执行，不要在同一桌面并行跑多份测试进程。单实例用例需要正常的 Windows 命名管道权限。
+Preview 6 源码的 Release 全量 440 项测试通过。更新测试使用模拟 Git、HTTP 返回和隔离文件。托盘使用内存替身，涉及焦点的 WinForms 测试在 Desktop 集合内串行执行，不要在同一桌面并行跑多份测试进程。单实例用例需要正常的 Windows 命名管道权限。
 
 ```powershell
 # 生成 v2.0 预览单文件，已有同名预览时拒绝覆盖

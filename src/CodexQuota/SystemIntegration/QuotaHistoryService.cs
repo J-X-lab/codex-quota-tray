@@ -228,17 +228,10 @@ public sealed class QuotaHistoryService
         DateTimeOffset now,
         TimeZoneInfo timeZone)
     {
-        if (range == QuotaHistoryRange.Today9To20)
-        {
-            var localNow = TimeZoneInfo.ConvertTime(now, timeZone);
-            var date = DateOnly.FromDateTime(localNow.DateTime);
-            var startLocal = date.ToDateTime(new TimeOnly(9, 0), DateTimeKind.Unspecified);
-            var endLocal = date.ToDateTime(new TimeOnly(20, 0), DateTimeKind.Unspecified);
-            var start = new DateTimeOffset(startLocal, timeZone.GetUtcOffset(startLocal));
-            var scheduledEnd = new DateTimeOffset(endLocal, timeZone.GetUtcOffset(endLocal));
-            var end = now < scheduledEnd ? now : scheduledEnd;
-            return (start, end);
-        }
+        var zone = range.ChartTimeZone(timeZone);
+        var end = TimeZoneInfo.ConvertTime(now, zone);
+        if (range == QuotaHistoryRange.Today)
+            return (BeijingTime.StartOfDay(now), end);
 
         var duration = range switch
         {
@@ -249,6 +242,6 @@ public sealed class QuotaHistoryService
             QuotaHistoryRange.Days30 => TimeSpan.FromDays(30),
             _ => throw new ArgumentOutOfRangeException(nameof(range))
         };
-        return (now - duration, now);
+        return (TimeZoneInfo.ConvertTime(now - duration, zone), end);
     }
 }

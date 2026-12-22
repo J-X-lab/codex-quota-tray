@@ -8,9 +8,10 @@ internal enum DashPage { Overview, Account, Device }
 internal enum DashAction
 {
     Overview, Account, Device, Refresh, Pin, Close, Theme, SignIn,
-    FiveHours, Weekly, QuotaHour, QuotaSix, QuotaDay, QuotaWeek, QuotaMonth, QuotaWork,
+    FiveHours, Weekly, QuotaHour, QuotaSix, QuotaDay, QuotaWeek, QuotaMonth, QuotaToday,
     CloudWeek, CloudMonth, CloudQuarter,
-    LocalHour, LocalSix, LocalDay, LocalWeek, LocalMonth, LocalRetry, PreviousModels, NextModels, ModelFirst, ModelSecond, ModelThird
+    LocalHour, LocalSix, LocalDay, LocalWeek, LocalMonth, LocalToday,
+    LocalRetry, PreviousModels, NextModels, ModelFirst, ModelSecond, ModelThird
 }
 
 internal enum PlotKind { Quota, Account, Device }

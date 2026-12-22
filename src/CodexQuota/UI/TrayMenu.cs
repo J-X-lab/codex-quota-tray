@@ -13,6 +13,8 @@ public sealed partial class TrayApplicationContext
     private readonly ToolStripMenuItem _tokenRanges = new("Token 范围");
     private readonly ToolStripSeparator _classicDivider = new();
     private readonly ToolStripMenuItem _loginMenuItem = new("账号登录…");
+    private readonly ToolStripMenuItem _updateMenuItem = new("检查更新…");
+    private readonly ToolStripMenuItem _exitMenuItem = new("退出");
     private readonly ToolStripMenuItem _windows = new("额度窗口");
     private readonly Dictionary<ToolStripMenuItem, Func<bool>> _checks = [];
 
@@ -41,12 +43,18 @@ public sealed partial class TrayApplicationContext
         options.Add("背景图设置…", null, (_, _) => ConfigureBackground());
         Toggle(options, "经典布局", () => _settings.ClassicLayout, SwitchLayout, false);
         CreateChartMenus();
+        var settings = new ToolStripMenuItem("设置");
+        _updateMenuItem.Click += (_, _) => UpdateFromGitHub(fromSource: false);
+        settings.DropDownItems.Add(_updateMenuItem);
+        settings.DropDownItems.Add("从 GitHub 源码更新…", null, (_, _) => UpdateFromGitHub(fromSource: true));
+        _menu.Items.Add(settings);
         if (!_preview)
             Toggle(_menu.Items, "开机自动启动", () => _startupService.IsEnabled,
                 () => _startupService.SetEnabled(!_startupService.IsEnabled));
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(_loginMenuItem);
-        _menu.Items.Add("退出", null, (_, _) => ExitThread());
+        _exitMenuItem.Click += (_, _) => ExitThread();
+        _menu.Items.Add(_exitMenuItem);
     }
 
     private void CreateChartMenus()
@@ -71,7 +79,7 @@ public sealed partial class TrayApplicationContext
         Toggle(_windows.DropDownItems, "周额度", () => Selection.WindowDurationMinutes == 10080,
             () => ChangeWindow(QuotaHistoryWindowMode.Weekly));
         items.Add(_windows);
-        string[] labels = ["今日 9:00–20:00", "1 小时", "6 小时", "24 小时", "7 天", "30 天"];
+        string[] labels = ["今日", "1 小时", "6 小时", "24 小时", "7 天", "30 天"];
         foreach (var range in Enum.GetValues<QuotaHistoryRange>())
             Toggle(_quotaRanges.DropDownItems, labels[(int)range], () => _settings.QuotaRange == range, () => ChangeRange(range));
         items.Add(_quotaRanges);
@@ -174,8 +182,8 @@ public sealed partial class TrayApplicationContext
                 break;
             case DashAction.FiveHours: Change(() => ChangeWindow(QuotaHistoryWindowMode.FiveHour)); break;
             case DashAction.Weekly: Change(() => ChangeWindow(QuotaHistoryWindowMode.Weekly)); break;
-            case >= DashAction.QuotaHour and <= DashAction.QuotaWork:
-                var period = action == DashAction.QuotaWork ? QuotaHistoryRange.Today9To20 :
+            case >= DashAction.QuotaHour and <= DashAction.QuotaToday:
+                var period = action == DashAction.QuotaToday ? QuotaHistoryRange.Today :
                     QuotaHistoryRange.Hour1 + (action - DashAction.QuotaHour);
                 Change(() => ChangeRange(period));
                 break;

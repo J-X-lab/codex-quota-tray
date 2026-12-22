@@ -91,8 +91,8 @@ internal sealed class DashboardLayout
                 Button(DashAction.FiveHours, 128, y + 8, 56, 26, "5 小时", !weekly);
                 Button(DashAction.Weekly, 186, y + 8, 38, 26, "周", weekly);
             }
-            Row(DashAction.QuotaHour, ["1h", "6h", "24h", "7天", "30天", "9–20时"],
-                s.QuotaRange == QuotaHistoryRange.Today9To20 ? 5 : (int)s.QuotaRange - 1,
+            Row(DashAction.QuotaHour, ["1h", "6h", "24h", "7天", "30天", "今日"],
+                s.QuotaRange == QuotaHistoryRange.Today ? 5 : (int)s.QuotaRange - 1,
                 new(30, y + 41, Width - 60, 26));
             y = AddPlot(PlotKind.Quota, y, 170 + padding / 2, 80);
         }
@@ -118,7 +118,7 @@ internal sealed class DashboardLayout
     private int Device(DashboardState s, int target)
     {
         Hero = new(16, 101, Width - 32, 108);
-        Row(DashAction.LocalHour, ["1 小时", "6 小时", "24 小时", "7 天", "30 天"],
+        Row(DashAction.LocalHour, ["1 小时", "6 小时", "24 小时", "7 天", "30 天", "今日"],
             (int)s.LocalRange, new(30, Hero.Top + 69, Width - 60, 27));
         var y = AddPlot(PlotKind.Device, Hero.Bottom + 10, target - 540, 45);
         Stats = new(16, y + 10, Width - 32, 112);

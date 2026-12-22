@@ -9,8 +9,14 @@ namespace CodexQuota;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args is [UpdateInstaller.Switch, ..])
+        {
+            Environment.ExitCode = UpdateInstaller.RunHelper(args);
+            return;
+        }
+
         ApplicationConfiguration.Initialize();
 
         var instance = new SingleInstanceCoordinator();
@@ -59,6 +65,7 @@ internal static class Program
                 client,
                 quotaHistoryService);
             instance.Activated += (_, _) => context.ShowDetails();
+            if (args is [UpdateInstaller.Updated]) context.NotifyUpdated();
 
             Application.Run(context);
         }

@@ -77,6 +77,40 @@ public class DashboardFormTests
     }
 
     [Fact]
+    public void LocalTodayButtonShowsBeijingIntervalsAndClearsThePreviousSelection()
+    {
+        Sta(() =>
+        {
+            var at = DateTimeOffset.Parse("2026-12-22T17:12:00Z");
+            using var form = new DashboardForm((range, _) =>
+            {
+                var timeline = new UsageTimeline(range, at, TimeZoneInfo.Utc);
+                timeline.Add(new(Guid.NewGuid(), at, "test", new(30, 0, 10, 0, 40, 1)));
+                return Task.FromResult(timeline.Build(false));
+            });
+            form.Open(new(0, 0, 1200, 900), false);
+            form.Execute(DashAction.Device);
+            form.Execute(DashAction.ModelFirst);
+            form.HandleKey(Keys.Right);
+            Assert.NotNull(form.Probe);
+            var today = Assert.Single(form.LayoutMap.Targets, t => t.Title == "今日");
+            form.Execute(today.Action);
+            Assert.Equal(LocalUsageRange.Today, form.State.Device?.Range);
+            Assert.True(Assert.Single(form.LayoutMap.Targets, t => t.Action == today.Action).Selected);
+            Assert.Null(form.Probe);
+            Assert.Null(form.State.SelectedModel);
+            Assert.Equal(["00:00", "01:00"], form.State.LocalPlot.Points.Select(p => p.Stamp));
+            form.HandleKey(Keys.Right);
+            Assert.Contains("01:00–01:12", form.AccessibleDescription);
+            form.HandleKey(Keys.Left);
+            Assert.Contains("00:00–01:00", form.AccessibleDescription);
+            form.Execute(DashAction.LocalDay);
+            Assert.Equal(LocalUsageRange.Hours24, form.State.Device?.Range);
+            Assert.Null(form.Probe);
+        });
+    }
+
+    [Fact]
     public void HiddenDashboardDoesNotLeaveAnimationOrRefreshTimersRunning()
     {
         Sta(() =>

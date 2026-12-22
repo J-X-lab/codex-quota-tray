@@ -40,15 +40,15 @@ public sealed class AppSettingsService
         ArgumentNullException.ThrowIfNull(store);
         _store = store;
         RefreshInterval = ReadRefreshInterval();
-        ThemeMode = ReadEnum("ThemeMode", AppThemeMode.FollowSystem);
+        ThemeMode = ParseEnum(ReadSafely("ThemeMode"), AppThemeMode.FollowSystem);
         ShowUsageHistory = ReadBoolean("ShowUsageHistory", defaultValue: true);
         ClassicLayout = ReadBoolean("ClassicLayout", defaultValue: false);
-        UsageRange = ReadEnum("UsageRange", UsageHistoryRange.Days30);
+        UsageRange = ParseEnum(ReadSafely("UsageRange"), UsageHistoryRange.Days30);
         ShowQuotaHistory = ReadBoolean("ShowQuotaHistory", defaultValue: true);
-        QuotaRange = ReadEnum("QuotaRange", QuotaHistoryRange.Hours24);
-        QuotaWindowMode = ReadEnum(
-            "QuotaWindowMode",
-            QuotaHistoryWindowMode.FiveHour);
+        var range = ReadSafely("QuotaRange");
+        QuotaRange = string.Equals(range, "Today9To20", StringComparison.OrdinalIgnoreCase)
+            ? QuotaHistoryRange.Today : ParseEnum(range, QuotaHistoryRange.Hours24);
+        QuotaWindowMode = ParseEnum(ReadSafely("QuotaWindowMode"), QuotaHistoryWindowMode.FiveHour);
     }
 
     public void SetRefreshInterval(TimeSpan value)
@@ -117,9 +117,9 @@ public sealed class AppSettingsService
         return timeSpan;
     }
 
-    private T ReadEnum<T>(string name, T defaultValue) where T : struct, Enum
+    private static T ParseEnum<T>(string? value, T defaultValue) where T : struct, Enum
     {
-        if (!Enum.TryParse<T>(ReadSafely(name), ignoreCase: true, out var result) || !Enum.IsDefined(result))
+        if (!Enum.TryParse<T>(value, ignoreCase: true, out var result) || !Enum.IsDefined(result))
         {
             return defaultValue;
         }

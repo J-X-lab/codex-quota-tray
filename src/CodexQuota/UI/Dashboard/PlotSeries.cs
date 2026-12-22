@@ -10,9 +10,11 @@ internal sealed record PlotSeries(
 {
     internal static readonly PlotSeries Empty = new([], 0, 1);
 
-    internal static PlotSeries Quota(QuotaHistoryTrend trend, DateTimeOffset start, DateTimeOffset end)
+    internal static PlotSeries Quota(QuotaHistoryTrend trend, DateTimeOffset start, DateTimeOffset end,
+        TimeZoneInfo? timeZone = null)
     {
         if (trend.Points.Count == 0) return Empty;
+        timeZone ??= TimeZoneInfo.Local;
         var span = Math.Max(1L, (end - start).Ticks);
         var samples = trend.Points;
         var points = new PlotPoint[samples.Count];
@@ -25,7 +27,7 @@ internal sealed record PlotSeries(
             max = Math.Max(max, sample.UsedPercent);
             var x = (float)(sample.ObservedAt - start).Ticks / span;
             points[i] = new(Math.Clamp(x, 0, 1), sample.UsedPercent,
-                sample.ObservedAt.ToLocalTime().ToString("MM/dd HH:mm"),
+                TimeZoneInfo.ConvertTime(sample.ObservedAt, timeZone).ToString("MM/dd HH:mm"),
                 i > 0 && QuotaHistoryTrends.IsReset(samples[i - 1], sample), sample.ObservedAt.UtcTicks);
         }
         var pad = Math.Max(2, (max - min) / 5);
@@ -37,7 +39,7 @@ internal sealed record PlotSeries(
 
     internal static PlotSeries Local(LocalUsageReport report) =>
         report.Totals.Responses == 0 ? Empty : Columns(report.Buckets, x => x.Totals.Total,
-            x => x.Start.ToLocalTime().ToString(report.Range >= LocalUsageRange.Days7 ? "MM/dd" : "HH:mm"), x => x.Start.UtcTicks);
+            x => x.Start.ToString(report.HasDailyBuckets ? "MM/dd" : "HH:mm"), x => x.Start.UtcTicks);
 
     private static PlotSeries Columns<T>(IReadOnlyList<T> data, Func<T, long> value, Func<T, string> label, Func<T, long> key)
     {

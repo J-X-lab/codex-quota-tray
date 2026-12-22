@@ -22,7 +22,7 @@ internal sealed partial class DashboardForm
                 RefreshDevice();
                 Command?.Invoke(action);
                 break;
-            case >= DashAction.LocalHour and <= DashAction.LocalMonth:
+            case >= DashAction.LocalHour and <= DashAction.LocalToday:
                 LoadDevice((LocalUsageRange)(action - DashAction.LocalHour));
                 break;
             case DashAction.LocalRetry: RefreshDevice(); break;
@@ -57,7 +57,8 @@ internal sealed partial class DashboardForm
         {
             var old = _hover;
             _hover = button?.Action;
-            _tips.SetToolTip(this, button?.Title);
+            _tips.SetToolTip(this, button?.Action is DashAction.QuotaToday or DashAction.LocalToday
+                ? "今日（北京时间 00:00 至今）" : button?.Title);
             foreach (var t in LayoutMap.Targets)
                 if (t.Action == old || t.Action == _hover) Invalidate(ToClient(t.Bounds));
         }
