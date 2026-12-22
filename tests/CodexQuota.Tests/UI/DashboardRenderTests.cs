@@ -11,6 +11,42 @@ namespace CodexQuota.Tests.UI;
 
 public class DashboardRenderTests
 {
+    [Theory]
+    [InlineData(0.8f)]
+    [InlineData(1f)]
+    [InlineData(1.5f)]
+    [InlineData(2f)]
+    public void ThemeSwitchShowsCurrentThemeAndRevealsCachedLayersInBothDirections(float scale)
+    {
+        var state = Example(DashPage.Overview, Pro);
+        var layout = DashboardLayout.Build(state);
+        var button = Assert.Single(layout.Targets, t => t.Action == DashAction.Theme).Bounds;
+        Assert.True(button.Left > 229); // Widest plan badge.
+        using var light = DashboardRenderer.Render(state, layout, ResolvedTheme.Light, scale);
+        using var dark = DashboardRenderer.Render(state, layout, ResolvedTheme.Dark, scale);
+        int Px(int n) => (int)Math.Round(n * scale);
+        var sun = light.GetPixel(Px(button.Left + 15), Px(button.Top + 16));
+        var moon = dark.GetPixel(Px(button.Right - 15), Px(button.Top + 16));
+        Assert.True(sun.R > 230 && sun.B < 110);
+        Assert.True(moon.B > 175 && moon.R > 150);
+        Assert.True(dark.GetPixel(Px(button.Left + 15), Px(button.Top + 16)).GetBrightness() < .35f);
+
+        foreach (var target in new[] { ResolvedTheme.Light, ResolvedTheme.Dark })
+        {
+            var toDark = target == ResolvedTheme.Dark;
+            using var frame = new Bitmap(light.Width, light.Height);
+            using var g = Graphics.FromImage(frame);
+            g.DrawImageUnscaled(toDark ? dark : light, 0, 0);
+            DashboardForm.DrawThemeWipe(g, toDark ? light : dark, scale, target, .5f);
+            using (var d = new DashCanvas(g, DashboardColors.For(target), scale))
+                DayNightSwitch.Draw(d, .5f);
+            Assert.Equal(dark.GetPixel(Px(260), Px(50)), frame.GetPixel(Px(260), Px(50)));
+            Assert.Equal(light.GetPixel(Px(16), Px(570)), frame.GetPixel(Px(16), Px(570)));
+            Assert.True(frame.GetPixel(Px(button.Left + 34), Px(button.Top + 16)).R > 180);
+            if (scale == 1 && toDark) Save(frame, "Theme-Halfway");
+        }
+    }
+
     internal static DashboardState Example(DashPage page, QuotaSnapshot? snapshot)
     {
         var days = new long[] { 32, 9, 24, 25, 3, 19, 44, 30, 0, 11, 32, 15, 46, 2, 37, 19, 24, 38, 3, 0, 37, 62, 26, 42, 14, 39, 24, 27, 17, 32 };

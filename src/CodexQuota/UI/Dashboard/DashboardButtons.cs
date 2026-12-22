@@ -34,7 +34,10 @@ internal static partial class DashboardRenderer
                 d.Round(r, 9, hover ? c.Hover : c.Soft);
                 d.Label(name, r.X, r.Y, r.Width, r.Height, 13, c.Primary, true, Center);
                 return;
-            case DashAction.Close or DashAction.Pin or DashAction.Theme
+            case DashAction.Theme:
+                DayNightSwitch.Draw(d, c.Dark ? 1 : 0);
+                return;
+            case DashAction.Close or DashAction.Pin
                 or DashAction.NextModels or DashAction.PreviousModels:
                 if (hover || selected) d.Round(r, 8, hover ? c.Hover : c.Soft);
                 Glyph(d, r, action, selected ? c.Accent : c.Text);
@@ -71,18 +74,6 @@ internal static partial class DashboardRenderer
                 g.DrawLine(pen, -4, -7, 4, -7);
                 g.DrawLines(pen, new Point[] { new(-3, -7), new(-3, -2), new(-6, 2), new(6, 2), new(3, -2), new(3, -7) });
                 g.DrawLine(pen, 0, 2, 0, 8);
-                break;
-            case DashAction.Theme when d.C.Dark:
-                g.DrawEllipse(pen, -4, -4, 8, 8);
-                for (int i = 0; i < 8; i++)
-                {
-                    g.DrawLine(pen, 6.5f, 0, 8, 0);
-                    g.RotateTransform(45);
-                }
-                break;
-            case DashAction.Theme:
-                g.DrawBezier(pen, -1, -7, -12, -5, -5, 13, 7, 3);
-                g.DrawBezier(pen, 7, 3, 0, 5, -4, -2, -1, -7);
                 break;
             default:
                 var dx = action == DashAction.PreviousModels ? 1 : -1;

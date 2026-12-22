@@ -21,6 +21,7 @@ internal readonly record struct PopupFit(Rectangle Bounds, float Scale)
 internal sealed class DashboardLayout
 {
     internal const int Width = 400;
+    internal static readonly Rectangle ThemeBounds = new(246, 10, 68, 32);
     internal int Height { get; private set; }
     internal Rectangle Hero { get; private set; }
     internal Rectangle Extras { get; private set; }
@@ -57,7 +58,7 @@ internal sealed class DashboardLayout
 
     private void Header(DashboardState s)
     {
-        Button(DashAction.Theme, 282, 10, 32, 32, "切换深浅主题");
+        _targets.Add(new(DashAction.Theme, ThemeBounds, "切换深浅主题"));
         Button(DashAction.Pin, 318, 10, 32, 32, s.Pinned ? "取消固定" : "固定面板", s.Pinned);
         Button(DashAction.Close, 354, 10, 32, 32, "关闭");
         Button(DashAction.Overview, 14, 51, 118, 36, "额度概览", s.Page == DashPage.Overview);

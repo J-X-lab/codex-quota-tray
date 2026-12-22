@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
 using CodexQuota.Analytics;
+using CodexQuota.UI;
 using CodexQuota.UI.Dashboard;
 using static CodexQuota.Tests.UI.DashboardLayoutTests;
 
@@ -107,6 +108,59 @@ public class DashboardFormTests
             form.Execute(DashAction.LocalDay);
             Assert.Equal(LocalUsageRange.Hours24, form.State.Device?.Range);
             Assert.Null(form.Probe);
+        });
+    }
+
+    [Fact]
+    public void ThemeSwitchReusesRasterStopsWhenIdleAndHonorsDisabledMotion()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            var timer = (System.Windows.Forms.Timer)typeof(DashboardForm).GetField("_timer",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(form)!;
+            form.Open(new(0, 0, 1200, 900));
+            void Settle()
+            {
+                var until = DateTime.UtcNow.AddSeconds(3);
+                while (timer.Enabled && DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(5); }
+                Assert.False(timer.Enabled);
+            }
+            Settle();
+            using var frame = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(frame, form.ClientRectangle);
+            var original = form.RasterCount;
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance;
+            var alternate = typeof(DashboardForm).GetField("_alternateCover", flags)!;
+            form.HandleKey(Keys.Tab);
+            var timeout = DateTime.UtcNow.AddSeconds(3);
+            while (alternate.GetValue(form) == null && DateTime.UtcNow < timeout)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            var cached = Assert.IsType<Bitmap>(alternate.GetValue(form));
+            Assert.Equal(original, form.RasterCount);
+            form.ApplyTheme(ResolvedTheme.Dark);
+            Assert.Same(cached, typeof(DashboardForm).GetField("_defaultCover", flags)!.GetValue(form));
+            Assert.Equal(SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast, timer.Enabled);
+            for (var i = 0; i < 5; i++) form.DrawToBitmap(frame, form.ClientRectangle);
+            Settle();
+            Assert.Equal(original + 1, form.RasterCount);
+            form.ApplyTheme(ResolvedTheme.Light);
+            form.DrawToBitmap(frame, form.ClientRectangle);
+            form.ApplyTheme(ResolvedTheme.Dark);
+            form.DrawToBitmap(frame, form.ClientRectangle);
+            form.Hide();
+            Assert.False(timer.Enabled);
+            Assert.False(form.IsChangingTheme);
+            Assert.Null(alternate.GetValue(form));
+            form.Open(new(0, 0, 1200, 900), false);
+            form.ApplyTheme(ResolvedTheme.Light);
+            Assert.False(timer.Enabled);
+            form.DrawToBitmap(frame, form.ClientRectangle);
+            Assert.True(frame.GetPixel(4, form.Height / 2).GetBrightness() > .8);
         });
     }
 

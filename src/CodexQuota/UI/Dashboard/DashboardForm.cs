@@ -14,6 +14,8 @@ internal sealed partial class DashboardForm : Form
     private Bitmap? _layer;
     private Image? _wallpaper;
     private Bitmap? _defaultCover;
+    private Bitmap? _alternateCover;
+    private bool _loadingAlternateCover;
     private int _overlay;
     private CoverPlacement _placement = CoverPlacement.Center;
     private ResolvedTheme _theme;
@@ -35,6 +37,7 @@ internal sealed partial class DashboardForm : Form
     internal ChartProbe? Probe { get; private set; }
     internal DashAction? FocusAction { get; private set; }
     internal int RasterCount { get; private set; }
+    internal bool IsChangingTheme => _themeStart.HasValue;
     internal event Action<DashAction>? Command;
     internal event Action? ClockTick;
 
@@ -136,11 +139,40 @@ internal sealed partial class DashboardForm : Form
     internal void ApplyTheme(ResolvedTheme theme)
     {
         if (_theme == theme) return;
-        EndTransition();
+        BeginThemeTransition();
         _theme = theme;
-        _defaultCover?.Dispose();
-        _defaultCover = null;
+        (_defaultCover, _alternateCover) = (_alternateCover, _defaultCover);
+        if (!Visible) ReleaseAlternateCover();
         Dirty();
+        ScheduleAnimation();
+    }
+
+    // Start decoding only when the user approaches the switch. Never wait for a worker on the UI thread.
+    private async void WarmAlternateCover()
+    {
+        if (!Visible || _wallpaper != null || _alternateCover != null || _loadingAlternateCover) return;
+        var current = _theme;
+        _loadingAlternateCover = true;
+        try
+        {
+            var cover = await Task.Run(() => BackgroundSettingsService.LoadDefaultCover(current == ResolvedTheme.Dark));
+            if (IsDisposed || Disposing || !Visible || _wallpaper != null || _theme != current || _alternateCover != null)
+                cover.Dispose();
+            else
+                _alternateCover = cover;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException
+            or System.Runtime.InteropServices.ExternalException)
+        {
+            // A failed preload leaves the normal on-demand path intact.
+        }
+        finally { _loadingAlternateCover = false; }
+    }
+
+    private void ReleaseAlternateCover()
+    {
+        _alternateCover?.Dispose();
+        _alternateCover = null;
     }
 
     internal void ApplyBackground(Image? wallpaper, int overlay, CoverPlacement placement)
@@ -151,6 +183,7 @@ internal sealed partial class DashboardForm : Form
         _wallpaper = next;
         _defaultCover?.Dispose();
         _defaultCover = null;
+        ReleaseAlternateCover();
         _overlay = overlay;
         _placement = placement;
         Dirty();
@@ -214,15 +247,16 @@ internal sealed partial class DashboardForm : Form
         if (_fit.Scale <= 0) return;
         if (_layer == null)
         {
-            // Only decode the current theme's built-in image on first paint, never on hover or refresh.
+            // Decode on first use. Reuse both themes during rapid toggles while the panel is open.
             var background = _wallpaper ?? (_defaultCover ??= BackgroundSettingsService.LoadDefaultCover(_theme == ResolvedTheme.Light));
             _layer = DashboardRenderer.Render(State, LayoutMap, _theme, _fit.Scale, background, _overlay, _placement,
                 usingDefault: _wallpaper == null);
             RasterCount++;
         }
         e.Graphics.DrawImageUnscaled(_layer, 0, 0);
-        if (_outgoing != null) DrawTransition(e.Graphics);
+        var night = DrawTransition(e.Graphics);
         using var d = new DashCanvas(e.Graphics, DashboardColors.For(_theme), _fit.Scale);
+        if (night.HasValue) DayNightSwitch.Draw(d, night.Value);
         DashboardRenderer.Overlay(d, LayoutMap, State, _hover, FocusAction, Probe,
             _animate && State.Refreshing ? Environment.TickCount64 % 960 * .375f : 0);
         if (!_nativeCorners)
@@ -238,6 +272,7 @@ internal sealed partial class DashboardForm : Form
             _opening = false;
             _motion.Reset();
             EndTransition();
+            ReleaseAlternateCover();
             CancelDevice();
             Probe = null;
             FocusAction = null;
@@ -268,6 +303,7 @@ internal sealed partial class DashboardForm : Form
             _outgoing?.Dispose();
             _wallpaper?.Dispose();
             _defaultCover?.Dispose();
+            ReleaseAlternateCover();
             _clock.Dispose();
             _timer.Dispose();
             _tips.Dispose();

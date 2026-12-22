@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using CodexQuota.Analytics;
 using CodexQuota.Domain;
@@ -6,6 +7,11 @@ namespace CodexQuota.UI.Dashboard;
 
 internal sealed partial class DashboardForm
 {
+    private const int ThemeDurationMs = 520;
+    private float? _themeStart;
+    private float ThemeProgress => Math.Min(1, _themeStart.GetValueOrDefault() +
+        _blend.ElapsedMilliseconds / (float)ThemeDurationMs);
+
     private void ScheduleAnimation()
     {
         if (!Visible || IsDisposed || Disposing) return;
@@ -24,23 +30,44 @@ internal sealed partial class DashboardForm
         }
         if (_outgoing != null)
         {
-            if (_blend.ElapsedMilliseconds >= 125) EndTransition();
+            if (IsChangingTheme ? ThemeProgress >= 1 : _blend.ElapsedMilliseconds >= 125)
+                EndTransition();
             Invalidate();
         }
         if (State.Refreshing) Invalidate(ToClient(LayoutMap.Footer));
         ScheduleAnimation();
     }
 
+    private void BeginThemeTransition()
+    {
+        // Reverse a running wipe at its current position instead of restarting at the edge.
+        var start = IsChangingTheme ? 1 - ThemeProgress : 0;
+        EndTransition();
+        if (!_animate || !Visible || _opening || _layer == null) return;
+        _outgoing = _layer;
+        _layer = null;
+        _themeStart = start;
+        _blend.Restart();
+    }
+
     private void EndTransition()
     {
         _outgoing?.Dispose();
         _outgoing = null;
+        _themeStart = null;
         _blend.Reset();
     }
 
-    private void DrawTransition(Graphics g)
+    private float? DrawTransition(Graphics g)
     {
-        if (_outgoing == null) return;
+        if (_outgoing == null) return null;
+        if (IsChangingTheme)
+        {
+            var t = _theme == ResolvedTheme.Dark ? ThemeProgress : 1 - ThemeProgress;
+            var night = t * t * (3 - 2 * t);
+            DrawThemeWipe(g, _outgoing, _fit.Scale, _theme, night);
+            return night;
+        }
         var opacity = (float)Math.Clamp(1 - _blend.Elapsed.TotalMilliseconds / 125, 0, 1);
         using var settings = new ImageAttributes();
         settings.SetColorMatrix(new ColorMatrix { Matrix33 = opacity * opacity });
@@ -49,6 +76,28 @@ internal sealed partial class DashboardForm
         var offset = (int)Math.Round(7 * (1 - opacity) * _fit.Scale);
         g.DrawImage(_outgoing, new Rectangle(0, y, _outgoing.Width, height - offset),
             0, y + offset, _outgoing.Width, height - offset, GraphicsUnit.Pixel, settings);
+        return null;
+    }
+
+    internal static void DrawThemeWipe(Graphics g, Bitmap previous, float scale, ResolvedTheme target, float night)
+    {
+        // Reveal the already-rendered layers, leaving plots, text and cover untouched between frames.
+        var bounds = DashboardLayout.ThemeBounds;
+        var x = (bounds.Left + bounds.Width * .5f) * scale;
+        var y = (bounds.Top + bounds.Height * .5f) * scale;
+        var bottom = previous.Height - y;
+        var radius = MathF.Sqrt(x * x + bottom * bottom) * night;
+        if (radius < .5f || night >= 1)
+        {
+            if ((night >= 1) != (target == ResolvedTheme.Dark)) g.DrawImageUnscaled(previous, 0, 0);
+            return;
+        }
+        using var circle = new GraphicsPath();
+        circle.AddEllipse(x - radius, y - radius, radius * 2, radius * 2);
+        var saved = g.Save();
+        g.SetClip(circle, target == ResolvedTheme.Dark ? CombineMode.Exclude : CombineMode.Intersect);
+        g.DrawImageUnscaled(previous, 0, 0);
+        g.Restore(saved);
     }
 
     private void TickClock()

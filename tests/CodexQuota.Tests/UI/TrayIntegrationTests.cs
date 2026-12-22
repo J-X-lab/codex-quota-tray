@@ -62,6 +62,7 @@ public sealed class TrayIntegrationTests
             Pump(() => form.State.Cloud.Total > 0 && !form.State.Refreshing);
             var first = Strip();
             form.Execute(DashAction.Theme);
+            Pump(() => !form.IsChangingTheme);
             var night = Strip();
             if (custom) Assert.Equal(first, night);
             else

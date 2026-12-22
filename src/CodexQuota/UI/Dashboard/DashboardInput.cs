@@ -57,6 +57,7 @@ internal sealed partial class DashboardForm
         {
             var old = _hover;
             _hover = button?.Action;
+            if (_hover == DashAction.Theme) WarmAlternateCover();
             _tips.SetToolTip(this, button?.Action is DashAction.QuotaToday or DashAction.LocalToday
                 ? "今日（北京时间 00:00 至今）" : button?.Title);
             foreach (var t in LayoutMap.Targets)
@@ -230,6 +231,7 @@ internal sealed partial class DashboardForm
         var index = ((current < 0 && step < 0 ? 0 : current) + step + buttons.Count) % buttons.Count;
         var target = buttons[index];
         FocusAction = target.Action;
+        if (FocusAction == DashAction.Theme) WarmAlternateCover();
         if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.Focus, index);
         AccessibleDescription = target.Title;
         Invalidate();
