@@ -1,0 +1,79 @@
+using CodexQuota.SystemIntegration;
+
+namespace CodexQuota.Tests.SystemIntegration;
+
+public sealed class AppSettingsServiceTests
+{
+    [Fact]
+    public void Constructor_UsesRecommendedDefaults()
+    {
+        var service = new AppSettingsService(new FakeStore());
+
+        Assert.Equal(TimeSpan.FromMinutes(1), service.RefreshInterval);
+        Assert.Equal(AppThemeMode.FollowSystem, service.ThemeMode);
+        Assert.True(service.ShowUsageHistory);
+        Assert.Equal(UsageHistoryRange.Days30, service.UsageRange);
+        Assert.True(service.ShowQuotaHistory);
+        Assert.Equal(QuotaHistoryRange.Hours24, service.QuotaRange);
+        Assert.Equal(QuotaHistoryWindowMode.FiveHour, service.QuotaWindowMode);
+    }
+
+    [Fact]
+    public void Settings_PersistAndReload()
+    {
+        var store = new FakeStore();
+        var service = new AppSettingsService(store);
+
+        service.SetRefreshInterval(TimeSpan.FromSeconds(30));
+        service.SetThemeMode(AppThemeMode.Dark);
+        service.SetShowUsageHistory(false);
+        service.SetUsageRange(UsageHistoryRange.Days90);
+        service.SetShowQuotaHistory(false);
+        service.SetQuotaRange(QuotaHistoryRange.Today9To20);
+        service.SetQuotaWindowMode(QuotaHistoryWindowMode.Weekly);
+        var reloaded = new AppSettingsService(store);
+
+        Assert.Equal(TimeSpan.FromSeconds(30), reloaded.RefreshInterval);
+        Assert.Equal(AppThemeMode.Dark, reloaded.ThemeMode);
+        Assert.False(reloaded.ShowUsageHistory);
+        Assert.Equal(UsageHistoryRange.Days90, reloaded.UsageRange);
+        Assert.False(reloaded.ShowQuotaHistory);
+        Assert.Equal(QuotaHistoryRange.Today9To20, reloaded.QuotaRange);
+        Assert.Equal(QuotaHistoryWindowMode.Weekly, reloaded.QuotaWindowMode);
+    }
+
+    [Fact]
+    public void Constructor_IgnoresUnsupportedStoredValues()
+    {
+        var store = new FakeStore
+        {
+            Values =
+            {
+                ["RefreshInterval"] = "13",
+                ["ThemeMode"] = "Unknown",
+                ["ShowUsageHistory"] = "maybe",
+                ["UsageRange"] = "Days365",
+                ["QuotaRange"] = "Yesterday",
+                ["QuotaWindowMode"] = "Monthly"
+            }
+        };
+
+        var service = new AppSettingsService(store);
+
+        Assert.Equal(AppSettingsService.DefaultRefreshInterval, service.RefreshInterval);
+        Assert.Equal(AppThemeMode.FollowSystem, service.ThemeMode);
+        Assert.True(service.ShowUsageHistory);
+        Assert.Equal(UsageHistoryRange.Days30, service.UsageRange);
+        Assert.Equal(QuotaHistoryRange.Hours24, service.QuotaRange);
+        Assert.Equal(QuotaHistoryWindowMode.FiveHour, service.QuotaWindowMode);
+    }
+
+    private sealed class FakeStore : IAppSettingsStore
+    {
+        public Dictionary<string, string> Values { get; } = [];
+
+        public string? Read(string name) => Values.GetValueOrDefault(name);
+
+        public void Write(string name, string value) => Values[name] = value;
+    }
+}
