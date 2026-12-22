@@ -1,0 +1,449 @@
+using System.Drawing;
+using System.Windows.Forms;
+using CodexQuota.Codex;
+using CodexQuota.Domain;
+using CodexQuota.Refresh;
+using CodexQuota.SystemIntegration;
+using CodexQuota.UI;
+using CodexQuota.UI.Dashboard;
+using static CodexQuota.Tests.UI.DashboardLayoutTests;
+
+namespace CodexQuota.Tests.UI;
+
+[Collection("Desktop")]
+public sealed class TrayIntegrationTests
+{
+    [Fact]
+    public void FirstRunShowsTheMountainCoverOnTheDashboard()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Tray.Snapshot != null && test.Source.UsageReads == 1);
+            test.Surface.Item("外观", "夜间").PerformClick();
+            test.Tray.ShowDetails();
+            var form = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => form.State.Cloud.Total > 0 && !form.State.Refreshing);
+
+            var map = form.LayoutMap;
+            var scale = PopupFit.For(Screen.FromControl(form).WorkingArea, form.DeviceDpi, map.Height).Scale;
+            using var landscape = DashboardCoverTests.Landscape();
+            using var expected = DashboardRenderer.Render(form.State, map, ResolvedTheme.Dark, scale, landscape,
+                BackgroundSettingsService.DefaultOverlayPercent);
+            using var actual = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(actual, form.ClientRectangle);
+            var x = (int)((map.Hero.Left + 10) * scale);
+            for (var y = map.Hero.Top + 22; y < map.Hero.Bottom - 20; y += 9)
+            {
+                var row = (int)(y * scale);
+                Assert.Equal(expected.GetPixel(x, row), actual.GetPixel(x, row));
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ThemeChangesSwitchOnlyTheDefaultCoverWithoutReopeningThePanel(bool custom)
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Tray.Snapshot != null && test.Source.UsageReads == 1);
+            if (custom)
+            {
+                using var scene = DashboardCoverTests.Landscape();
+                Directory.CreateDirectory(Path.GetDirectoryName(test.ImagePath)!);
+                scene.Save(test.ImagePath, System.Drawing.Imaging.ImageFormat.Png);
+            }
+            test.Surface.Item("外观", "白天").PerformClick();
+            test.Tray.ShowDetails();
+            var form = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => form.State.Cloud.Total > 0 && !form.State.Refreshing);
+            var first = Strip();
+            form.Execute(DashAction.Theme);
+            var night = Strip();
+            if (custom) Assert.Equal(first, night);
+            else
+            {
+                Assert.NotEqual(first, night);
+                Assert.True(first.Average(c => c.GetBrightness()) > .65);
+                Assert.True(night.Average(c => c.GetBrightness()) < .5);
+            }
+            form.Hide();
+            test.Surface.Item("外观", "白天").PerformClick();
+            test.Tray.ShowDetails();
+            Assert.Same(form, test.Tray.ActivePanel);
+            Assert.Equal(first, Strip());
+            Assert.Equal(custom, File.Exists(test.ImagePath));
+
+            Color[] Strip()
+            {
+                using var frame = new Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(frame, form.ClientRectangle);
+                var scale = form.Width / (float)DashboardLayout.Width;
+                return Enumerable.Range(0, 12).Select(i => frame.GetPixel((int)(27 * scale),
+                    (int)((form.LayoutMap.Hero.Top + 20 + i * 8) * scale))).ToArray();
+            }
+        });
+    }
+
+    [Fact]
+    public void PreviewTrayShowsOnlyEssentialSettingsAndClassicOnlyRangeControls()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Surface.State?.Text == "72");
+            var shell = test.Surface;
+            Assert.Equal(["刷新间隔", "外观", "概览图表", "账号登录…", "退出"], shell.MenuLabels);
+            Assert.True(shell.Item("外观", "背景图设置…").Available);
+            Assert.True(shell.Item("外观", "跟随系统").Available);
+            var charts = shell.Item("概览图表").DropDownItems.OfType<ToolStripMenuItem>().ToArray();
+            Assert.Equal(["额度曲线", "Token 日用量"], charts.Where(i => i.Available).Select(i => i.Text ?? "").ToArray());
+            shell.Item("外观", "经典布局").PerformClick();
+            Assert.True(shell.Item("概览图表", "额度窗口").Available);
+            shell.Item("概览图表", "额度窗口", "周额度").PerformClick();
+            Assert.Equal(QuotaHistoryWindowMode.Weekly, test.Settings.QuotaWindowMode);
+            shell.Item("概览图表", "额度范围", "6 小时").PerformClick();
+            shell.Item("概览图表", "Token 范围", "90 天").PerformClick();
+            Assert.Equal(QuotaHistoryRange.Hours6, test.Settings.QuotaRange);
+            Assert.Equal(UsageHistoryRange.Days90, test.Settings.UsageRange);
+            shell.Item("外观", "经典布局").PerformClick();
+            Assert.False(shell.Item("概览图表", "额度窗口").Available);
+            Assert.False(shell.Item("概览图表", "额度范围").Available);
+            Assert.False(shell.Item("概览图表", "Token 范围").Available);
+        });
+    }
+
+    [Fact]
+    public void ExternalSignInRefreshesTheFullQuotaWithoutOpeningThePopup()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Tray.Snapshot != null && test.Source.UsageReads == 1);
+            test.Source.Notify(false);
+            Pump(() => test.Tray.Snapshot == null);
+            test.Source.Key = "second";
+            test.Source.Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            test.Source.Reply.SetResult(Pro with { AccountStamp = "stamp-2", ObservedAt = DateTimeOffset.UtcNow });
+            test.Source.Notify(true);
+            Pump(() => test.Surface.State?.Text == "83");
+            Assert.False(test.Tray.PanelVisible);
+            Assert.Equal(2, test.Source.UsageReads);
+        });
+    }
+
+    [Fact]
+    public void UnstampedClientWhileUsageIsStillLoadingGetsAnotherIdentityCheckAndRecordsSample()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            var delayed = new TaskCompletionSource<AccountUsageHistory>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var test = new Fixture(delayed.Task);
+            Pump(() => test.Tray.Snapshot?.AccountStamp == "stamp-1" && test.Source.UsageReads == 1);
+            var at = DateTimeOffset.Now;
+            test.Source.Emit(Pro with { ObservedAt = at, AccountStamp = null });
+            Pump(() => test.Tray.Snapshot?.RemainingPercent == 83);
+            delayed.SetResult(Source.History(11));
+            Pump(() => test.History.GetSamples("first", QuotaHistoryRange.Hours24, DateTimeOffset.Now, TimeZoneInfo.Local, 10080)
+                .Any(s => s.UsedPercent == 17));
+            Assert.Equal(1, test.Source.UsageReads);
+        });
+    }
+
+    [Fact]
+    public void AfterExternalLogoutRequireANewVerifiedSnapshotBeforeShowingAnotherAccount()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Tray.Snapshot != null && test.Source.UsageReads == 1);
+            test.Tray.ShowDetails();
+            var form = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => form.State.Cloud.Total == 11);
+            test.Source.Notify(false);
+            Pump(() => form.State.Snapshot == null && form.State.Cloud.Days.Count == 0);
+            test.Source.Key = "second";
+            test.Source.SignedIn = true;
+            test.Source.Emit(Pro with { AccountStamp = "stamp-2", ObservedAt = DateTimeOffset.UtcNow });
+            Pump(() => form.State.Snapshot?.RemainingPercent == 83 && form.State.Cloud.Total == 22);
+            Assert.Equal("83", test.Surface.State?.Text);
+        });
+    }
+
+    [Fact]
+    public void ManualFailureKeepsLatestQuotaAndUsesBothRetries()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Tray.Snapshot != null && test.Source.UsageReads == 1);
+            test.Tray.ShowDetails();
+            var form = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => !form.State.Refreshing && form.State.Cloud.Total > 0);
+            test.Source.Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            test.Source.Reply.SetException(new IOException());
+            form.Execute(DashAction.Refresh);
+            Pump(() => form.State.Status == ManualRefreshStatus.Failure);
+            Assert.Equal(72, form.State.Snapshot?.RemainingPercent);
+            Assert.Equal([TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)], test.Retry.Calls);
+        });
+    }
+
+    [Fact]
+    public void HiddenSnapshotsDoNotRepaintAndWindowSelectionPersistsAcrossLayouts()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            var app = test.Tray;
+            Pump(() => test.Surface.State?.Text == "72" && test.Source.UsageReads > 0);
+            var paints = test.Surface.Renders;
+            test.Source.Emit(Plus with { ObservedAt = DateTimeOffset.Now });
+            Pump(() => app.Snapshot?.ObservedAt > DateTimeOffset.Now.AddSeconds(-30));
+            Assert.Equal(paints, test.Surface.Renders);
+            Assert.False(app.PanelVisible);
+            Assert.Equal(0, test.Store.StartupWrites);
+            app.ShowDetails();
+            Assert.True(app.PanelVisible);
+            var panel = Assert.IsType<DashboardForm>(app.ActivePanel);
+            Pump(() => panel.State.Cloud.Total > 0);
+            panel.Execute(DashAction.Weekly);
+            panel.Execute(DashAction.QuotaWeek);
+            panel.Execute(DashAction.CloudQuarter);
+            Assert.Equal(QuotaHistoryWindowMode.Weekly, test.Settings.QuotaWindowMode);
+            Assert.Equal(QuotaHistoryRange.Days7, test.Settings.QuotaRange);
+            Assert.Equal(UsageHistoryRange.Days90, test.Settings.UsageRange);
+            Assert.Equal(72, panel.State.Snapshot?.RemainingPercent);
+            panel.Execute(DashAction.Theme);
+            Assert.NotEqual(AppThemeMode.FollowSystem, test.Settings.ThemeMode);
+            test.Surface.Item("外观", "经典布局").PerformClick();
+            Assert.True(panel.IsDisposed);
+            var classic = Assert.IsType<DetailsForm>(app.ActivePanel);
+            classic.Close();
+            Assert.False(app.PanelVisible);
+            app.ShowDetails();
+            Assert.True(app.PanelVisible);
+            test.Source.Emit(Pro);
+            Pump(() => test.Surface.State?.Text == "83");
+            test.Surface.Item("外观", "经典布局").PerformClick();
+            Assert.True(classic.IsDisposed);
+            var next = Assert.IsType<DashboardForm>(app.ActivePanel);
+            Assert.Equal("周额度", next.State.Selection.DisplayName);
+            Assert.Equal(QuotaHistoryWindowMode.Weekly, test.Settings.QuotaWindowMode);
+            test.Surface.Click();
+            Assert.False(app.PanelVisible);
+            test.Surface.Click();
+            Assert.True(app.PanelVisible);
+        });
+    }
+
+    [Fact]
+    public void LoginChangeClearsPriorCloudAndRejectsDelayedResponse()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            var delayed = new TaskCompletionSource<AccountUsageHistory>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var test = new Fixture(delayed.Task);
+            Pump(() => test.Source.UsageReads == 1 && test.Tray.Snapshot?.AccountStamp == "stamp-1");
+            var fresh = new TaskCompletionSource<AccountUsageHistory>(TaskCreationOptions.RunContinuationsAsynchronously);
+            test.Source.Second = fresh.Task;
+            test.Tray.ShowDetails();
+            var form = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            test.Source.Key = "second";
+            var next = Pro with { AccountStamp = "stamp-2", ObservedAt = DateTimeOffset.UtcNow };
+            test.Source.Emit(next);
+            Pump(() => form.State.Snapshot?.RemainingPercent == 83);
+            Assert.Empty(form.State.Cloud.Days);
+            delayed.SetResult(Source.History(999));
+            fresh.SetResult(Source.History(22));
+            Pump(() => form.State.Cloud.Total == 22);
+            Assert.Equal(22, form.State.Cloud.Total);
+            Pump(() => test.History.GetSamples("second", QuotaHistoryRange.Hours24, DateTimeOffset.Now, TimeZoneInfo.Local, 10080).Count > 0);
+            Assert.DoesNotContain(test.History.GetSamples("second", QuotaHistoryRange.Hours24, DateTimeOffset.Now, TimeZoneInfo.Local, 10080),
+                p => p.UsedPercent == 41);
+        });
+    }
+
+    [Fact]
+    public void KeyChangeBeforeReplyDoesNotBlockLaterManualRefresh()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Tray.Snapshot != null && test.Source.UsageReads == 1);
+            test.Tray.ShowDetails();
+            var form = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => !form.State.Refreshing && form.State.Cloud.Total == 11);
+            test.Source.Key = "second";
+            test.Source.Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            form.Execute(DashAction.Refresh);
+            Pump(() => form.State.Cloud.Total == 22 && form.State.Snapshot == null);
+            test.Source.Reply.SetResult(Pro with { ObservedAt = DateTimeOffset.Now, AccountStamp = "stamp-2" });
+            Pump(() => form.State.Snapshot?.RemainingPercent == 83 && !form.State.Refreshing);
+            Assert.NotEqual(ManualRefreshStatus.Refreshing, form.State.Status);
+            test.Source.Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            form.Execute(DashAction.Refresh);
+            Assert.Equal(ManualRefreshStatus.Refreshing, form.State.Status);
+            test.Source.Reply.SetResult(Pro with { ObservedAt = DateTimeOffset.Now, AccountStamp = "stamp-2" });
+            Pump(() => form.State.Status == ManualRefreshStatus.Success);
+        });
+    }
+
+    [Fact]
+    public void ManualRefreshProvidesImmediateFeedbackAndDoesNotDependOnProfileLatency()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Surface.State?.Text == "72");
+            test.Tray.ShowDetails();
+            var form = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => !form.State.Refreshing);
+            test.Source.Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            form.Execute(DashAction.Refresh);
+            Assert.Equal(ManualRefreshStatus.Refreshing, form.State.Status);
+            test.Source.Reply.SetResult(Pro with { ObservedAt = DateTimeOffset.Now });
+            Pump(() => form.State.Status == ManualRefreshStatus.Success);
+            Assert.Equal(83, form.State.Snapshot?.RemainingPercent);
+            test.Surface.Item("刷新间隔", "5 分钟").PerformClick();
+            Assert.Equal(TimeSpan.FromMinutes(5), form.State.Interval);
+            test.Surface.Item("概览图表", "Token 日用量").PerformClick();
+            Assert.False(form.State.ShowCloud);
+            test.Surface.Item("概览图表", "额度曲线").PerformClick();
+            Assert.False(form.State.ShowQuota);
+        });
+    }
+
+    private static void Pump(Func<bool> ready)
+    {
+        var until = DateTime.UtcNow.AddSeconds(5);
+        do { Application.DoEvents(); Thread.Sleep(5); }
+        while (!ready() && DateTime.UtcNow < until);
+        Assert.True(ready());
+    }
+
+    private sealed class Retry : IAsyncDelay
+    {
+        internal readonly List<TimeSpan> Calls = [];
+        public Task DelayAsync(TimeSpan delay, CancellationToken token)
+        {
+            Calls.Add(delay);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class Fixture : IDisposable
+    {
+        private readonly string _root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        internal string ImagePath => Path.Combine(_root, "b.png");
+        internal readonly MemoryStore Store = new();
+        internal readonly Source Source = new();
+        internal readonly Retry Retry = new();
+        internal readonly Surface Surface = new();
+        internal readonly AppSettingsService Settings;
+        internal readonly TrayApplicationContext Tray;
+        internal readonly QuotaHistoryService History;
+
+        internal Fixture(Task<AccountUsageHistory>? pending = null)
+        {
+            Source.Pending = pending;
+            Settings = new(Store);
+            History = new(Path.Combine(_root, "h.jsonl"), TimeProvider.System);
+            Tray = new(new(new(Source, Retry), new SystemAsyncDelay()),
+                new(Store, Path.Combine(_root, "preview.exe")), new(Store, ImagePath),
+                Settings, Source, Source, History, Surface, true);
+        }
+
+        public void Dispose()
+        {
+            Tray.ExitThread();
+            Tray.Dispose();
+            if (Directory.Exists(_root)) Directory.Delete(_root, true);
+        }
+    }
+
+    private sealed class Surface : ITraySurface
+    {
+        private ContextMenuStrip? _menu;
+        internal int Renders;
+        internal QuotaVisualState? State;
+        public event Action? Toggle;
+        public void Start(ContextMenuStrip menu) => _menu = menu;
+        public void SetIcon(QuotaVisualState state) { State = state; Renders++; }
+        public void SetTooltip(string text) { Assert.InRange(text.Length, 1, 63); }
+        internal void Click() => Toggle?.Invoke();
+        public void Dispose() { }
+        internal string[] MenuLabels => _menu!.Items.OfType<ToolStripMenuItem>()
+            .Where(i => i.Available).Select(i => i.Text ?? "").ToArray();
+        internal ToolStripMenuItem Item(params string[] names)
+        {
+            var collection = _menu!.Items;
+            ToolStripMenuItem? element = null;
+            foreach (var name in names)
+            {
+                element = collection.OfType<ToolStripMenuItem>().Single(i => i.Text == name);
+                collection = element.DropDownItems;
+            }
+            return element!;
+        }
+    }
+
+    private sealed class Source : IQuotaSource, IAccountUsageSource, IAccountAuthSource, IAccountSessionSource
+    {
+        internal string Key = "first";
+        internal bool SignedIn = true;
+        public event Action<bool>? AccountChanged;
+        public void Notify(bool signedIn)
+        {
+            SignedIn = signedIn;
+            AccountChanged?.Invoke(signedIn);
+        }
+        public Task<AccountIdentity> ReadIdentityAsync(CancellationToken token) =>
+            Task.FromResult(SignedIn ? new AccountIdentity(Key, Key == "first" ? "stamp-1" : "stamp-2") : new(null, null));
+        internal int UsageReads;
+        internal TaskCompletionSource<QuotaSnapshot>? Reply;
+        internal Task<AccountUsageHistory>? Pending;
+        internal Task<AccountUsageHistory>? Second;
+        public event EventHandler<QuotaSnapshot>? QuotaUpdated;
+        public void Emit(QuotaSnapshot s) => QuotaUpdated?.Invoke(this, s);
+        public Task<QuotaSnapshot> ReadAsync(CancellationToken token) =>
+            Reply?.Task.WaitAsync(token) ?? Task.FromResult(Plus with { AccountStamp = "stamp-1", ObservedAt = DateTimeOffset.UtcNow });
+        public Task<string> ReadAccountKeyAsync(CancellationToken token) => Task.FromResult(Key);
+        internal static AccountUsageHistory History(int value) =>
+            new([new(new(2026, 12, 21), value)], new(value, value, 1, 1, 1));
+        public Task<AccountUsageHistory> ReadUsageAsync(CancellationToken token)
+        {
+            var n = Interlocked.Increment(ref UsageReads);
+            if (n == 1 && Pending != null) return Pending;
+            if (n == 2 && Second != null) return Second.WaitAsync(token);
+            return Task.FromResult(History(Key == "first" ? 11 : 22));
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public Task<AccountLoginSession> StartChatGptLoginAsync(CancellationToken token) => throw new NotSupportedException();
+        public Task CancelLoginAsync(string id, CancellationToken token) => throw new NotSupportedException();
+    }
+
+    private sealed class MemoryStore : IAppSettingsStore, IStartupStore, IBackgroundSettingsStore
+    {
+        private readonly Dictionary<string, string> _values = new();
+        internal int StartupWrites;
+        public string? Read(string name) => _values.GetValueOrDefault(name);
+        public void Write(string name, string value) => _values[name] = value;
+        public string? Placement { get; set; }
+        public string? ReadCoverPlacement() => Placement;
+        public void WriteCoverPlacement(string value) => Placement = value;
+
+        public int? ReadCoverDarkness() => null;
+        public void WriteCoverDarkness(int value) => throw new NotSupportedException();
+        public int? ReadOverlayPercent() => null;
+        public void WriteOverlayPercent(int value) => throw new NotSupportedException();
+        public string? ReadRunValue(string name) => null;
+        public void WriteRunValue(string name, string value) => StartupWrites++;
+        public void DeleteRunValue(string name) => StartupWrites++;
+        public bool? ReadStartWithWindowsPreference() => null;
+        public void WriteStartWithWindowsPreference(bool enabled) => StartupWrites++;
+    }
+}

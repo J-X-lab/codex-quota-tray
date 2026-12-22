@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace CodexQuota.Domain;
@@ -6,7 +8,11 @@ public sealed class QuotaParser
 {
     public QuotaSnapshot ParseReadResult(JsonElement result, DateTimeOffset observedAt)
     {
-        var bucket = SelectCodexBucket(result);
+        if (!TrySelectCodexBucket(result, out var bucket))
+        {
+            throw new InvalidDataException("Codex rate-limit response does not contain a codex bucket.");
+        }
+
         if (!bucket.TryGetProperty("primary", out var primaryElement) ||
             !TryReadWindow(primaryElement, out var primary))
         {
@@ -19,7 +25,11 @@ public sealed class QuotaParser
             WindowDurationMinutes: primary.WindowDurationMinutes,
             ResetsAt: primary.ResetsAt,
             ObservedAt: observedAt,
-            SecondaryWindow: ReadOptionalWindow(bucket, "secondary"));
+            SecondaryWindow: ReadOptionalWindow(bucket, "secondary"),
+            Benefits: QuotaBenefitsReader.Read(result, bucket, observedAt))
+        {
+            AccountStamp = ReadAccountStamp(result)
+        };
     }
 
     public QuotaSnapshot MergeUpdate(
@@ -27,27 +37,21 @@ public sealed class QuotaParser
         JsonElement parameters,
         DateTimeOffset observedAt)
     {
-        if (!TrySelectUpdateBucket(parameters, out var bucket))
+        if (!TrySelectCodexBucket(parameters, out var bucket) || !MatchesAccount(previous, parameters))
         {
             return previous;
         }
 
         var hasPrimaryUpdate = bucket.TryGetProperty("primary", out var primaryElement);
         var hasSecondaryUpdate = bucket.TryGetProperty("secondary", out var secondaryElement);
-        if (!hasPrimaryUpdate && !hasSecondaryUpdate)
-        {
-            return previous;
-        }
-
-        var primary = new QuotaWindowSnapshot(
+        var original = new QuotaWindowSnapshot(
             previous.UsedPercent,
             previous.RemainingPercent,
             previous.WindowDurationMinutes,
             previous.ResetsAt);
-        if (hasPrimaryUpdate && primaryElement.ValueKind == JsonValueKind.Object)
-        {
-            primary = MergeWindow(primary, primaryElement);
-        }
+        var primary = hasPrimaryUpdate && primaryElement.ValueKind == JsonValueKind.Object
+            ? MergeWindow(original, primaryElement)
+            : original;
 
         var secondary = previous.SecondaryWindow;
         if (hasSecondaryUpdate)
@@ -62,11 +66,17 @@ public sealed class QuotaParser
                 _ => secondary
             };
         }
-        else if (hasPrimaryUpdate &&
+        else if (primary.WindowDurationMinutes != original.WindowDurationMinutes &&
             secondary?.WindowDurationMinutes is not null &&
             secondary.WindowDurationMinutes == primary.WindowDurationMinutes)
         {
             secondary = null;
+        }
+
+        var benefits = QuotaBenefitsReader.Read(parameters, bucket, observedAt, previous.Benefits);
+        if (primary == original && secondary == previous.SecondaryWindow && benefits == previous.Benefits)
+        {
+            return previous;
         }
 
         return new QuotaSnapshot(
@@ -75,7 +85,29 @@ public sealed class QuotaParser
             WindowDurationMinutes: primary.WindowDurationMinutes,
             ResetsAt: primary.ResetsAt,
             ObservedAt: observedAt,
-            SecondaryWindow: secondary);
+            SecondaryWindow: secondary,
+            Benefits: benefits)
+        {
+            AccountStamp = previous.AccountStamp
+        };
+    }
+
+    private static bool MatchesAccount(QuotaSnapshot previous, JsonElement parameters)
+    {
+        return !parameters.TryGetProperty("accountId", out var id) || id.ValueKind == JsonValueKind.Null ||
+            ReadAccountStamp(parameters) is { } stamp && stamp == previous.AccountStamp;
+    }
+
+    private static string? ReadAccountStamp(JsonElement result)
+    {
+        if (!result.TryGetProperty("accountId", out var id) ||
+            ProtocolJson.Text(id) is not { } accountId || string.IsNullOrWhiteSpace(accountId))
+        {
+            return null;
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(accountId));
+        return Convert.ToHexString(hash)[..16];
     }
 
     private static QuotaWindowSnapshot MergeWindow(
@@ -84,17 +116,13 @@ public sealed class QuotaParser
     {
         var used = previous.UsedPercent;
         if (update.TryGetProperty("usedPercent", out var usedElement) &&
-            usedElement.TryGetInt32(out var rawUsed))
+            usedElement.ValueKind == JsonValueKind.Number && usedElement.TryGetInt32(out var rawUsed))
         {
             used = Math.Clamp(rawUsed, 0, 100);
         }
 
-        var windowDuration = update.TryGetProperty("windowDurationMins", out _)
-            ? ReadNullableInt64(update, "windowDurationMins")
-            : previous.WindowDurationMinutes;
-        var resetsAt = update.TryGetProperty("resetsAt", out _)
-            ? ReadUnixTime(update, "resetsAt")
-            : previous.ResetsAt;
+        var windowDuration = ReadDuration(update, previous.WindowDurationMinutes);
+        var resetsAt = ReadReset(update, previous.ResetsAt);
 
         return new QuotaWindowSnapshot(
             used,
@@ -118,7 +146,7 @@ public sealed class QuotaParser
         window = default!;
         if (element.ValueKind != JsonValueKind.Object ||
             !element.TryGetProperty("usedPercent", out var usedElement) ||
-            !usedElement.TryGetInt32(out var rawUsed))
+            usedElement.ValueKind != JsonValueKind.Number || !usedElement.TryGetInt32(out var rawUsed))
         {
             return false;
         }
@@ -127,68 +155,84 @@ public sealed class QuotaParser
         window = new QuotaWindowSnapshot(
             used,
             100 - used,
-            ReadNullableInt64(element, "windowDurationMins"),
-            ReadUnixTime(element, "resetsAt"));
+            ReadDuration(element),
+            ReadReset(element));
         return true;
     }
 
-    private static JsonElement SelectCodexBucket(JsonElement result)
+    private static bool TrySelectCodexBucket(JsonElement result, out JsonElement bucket)
     {
+        bucket = default;
+        if (result.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
         if (result.TryGetProperty("rateLimitsByLimitId", out var buckets) &&
             buckets.ValueKind == JsonValueKind.Object &&
-            buckets.TryGetProperty("codex", out var codexBucket) &&
-            codexBucket.ValueKind == JsonValueKind.Object)
-        {
-            return codexBucket;
-        }
-
-        if (result.TryGetProperty("rateLimits", out var legacyBucket) &&
-            legacyBucket.ValueKind == JsonValueKind.Object)
-        {
-            return legacyBucket;
-        }
-
-        throw new InvalidDataException("Codex rate-limit response does not contain a codex bucket.");
-    }
-
-    private static bool TrySelectUpdateBucket(
-        JsonElement parameters,
-        out JsonElement bucket)
-    {
-        if (parameters.TryGetProperty("rateLimits", out bucket) &&
-            bucket.ValueKind == JsonValueKind.Object)
+            buckets.TryGetProperty("codex", out bucket) && IsCodex(bucket))
         {
             return true;
         }
 
-        if (parameters.TryGetProperty("rateLimitsByLimitId", out var buckets) &&
-            buckets.ValueKind == JsonValueKind.Object &&
-            buckets.TryGetProperty("codex", out bucket) &&
-            bucket.ValueKind == JsonValueKind.Object)
-        {
-            return true;
-        }
-
-        bucket = default;
-        return false;
+        return result.TryGetProperty("rateLimits", out bucket) && IsCodex(bucket);
     }
 
-    private static long? ReadNullableInt64(JsonElement parent, string propertyName)
+    private static bool IsCodex(JsonElement bucket) =>
+        bucket.ValueKind == JsonValueKind.Object &&
+        (!bucket.TryGetProperty("limitId", out var id) || id.ValueKind == JsonValueKind.Null ||
+            ProtocolJson.Text(id) == "codex");
+
+    private static long? ReadDuration(JsonElement window, long? previous = null)
     {
-        if (!parent.TryGetProperty(propertyName, out var value) ||
-            value.ValueKind == JsonValueKind.Null)
+        if (!window.TryGetProperty("windowDurationMins", out var value))
+        {
+            return previous;
+        }
+
+        if (value.ValueKind == JsonValueKind.Null)
         {
             return null;
         }
 
-        return value.TryGetInt64(out var number) ? number : null;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var minutes) &&
+            minutes > 0 && minutes <= TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMinute
+            ? minutes
+            : previous;
     }
 
-    private static DateTimeOffset? ReadUnixTime(JsonElement parent, string propertyName)
+    private static DateTimeOffset? ReadReset(JsonElement window, DateTimeOffset? previous = null)
     {
-        var unixSeconds = ReadNullableInt64(parent, propertyName);
-        return unixSeconds is null
-            ? null
-            : DateTimeOffset.FromUnixTimeSeconds(unixSeconds.Value);
+        if (!window.TryGetProperty("resetsAt", out var value))
+        {
+            return previous;
+        }
+
+        if (value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var seconds) &&
+            seconds >= DateTimeOffset.MinValue.ToUnixTimeSeconds() &&
+            seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+            ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+            : previous;
+    }
+}
+
+internal static class ProtocolJson
+{
+    internal static string? Text(JsonElement value)
+    {
+        try
+        {
+            return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // JsonDocument can accept an unpaired surrogate and fail only when unescaping it.
+            return null;
+        }
     }
 }

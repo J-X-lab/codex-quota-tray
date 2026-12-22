@@ -15,4 +15,5 @@ public sealed record AccountUsageHistory(
 
 public sealed record QuotaHistorySample(
     DateTimeOffset ObservedAt,
-    int UsedPercent);
+    int UsedPercent,
+    DateTimeOffset? ResetsAt = null);

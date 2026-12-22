@@ -6,6 +6,7 @@ using CodexQuota.UI;
 
 namespace CodexQuota.Tests.UI;
 
+[Collection("Desktop")]
 public sealed class DetailsPopupAnimationTests
 {
     [Theory]

@@ -1,6 +1,6 @@
 # Codex Quota Tray 交接说明
 
-更新日期：2026-08-27
+更新日期：2026-12-22
 
 ## 1. 项目概览
 
@@ -12,7 +12,13 @@
 
 v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样以及 Pro 的单周额度适配。历史构建保存在本地 `artifacts` 目录。后续未经用户明确要求发布，不要覆盖当前版本。
 
+当前源码为 **v2.0 Preview 5**。预览 EXE 位于 `artifacts\v2-preview\CodexQuota-net8-x64-v2.0-preview.5.exe`，不替换正式程序、不修改 Windows 启动项。预览与正式程序共享单实例、注册表、背景、登录态和历史文件，并非独立账号沙箱。通过托盘菜单“外观 → 经典布局”可恢复旧版表现。使用方式与快捷键见 README。
+
 ## 2. 当前功能
+
+- 默认面板分为额度概览、账号统计、本机分析。支持固定、深浅主题、悬停/锁定读数、键盘切页和逐点查看、模型筛选和辅助功能按钮。开启动画时，概览与两个分析页在默认布局下固定标签和底栏位置。
+- 券数量取服务端 `availableCount`，有效明细仅用于计算最早到期；没有真实积分或券时隐藏对应行。只读展示，不消费券。节奏只比较已用百分比和已过时间百分比。
+- 维护账号、连接代际：断线重建时拒绝旧回调，切换账号清空旧视图，核对账号标识后采样。官方桌面组件可能在初始化后发出一次 `account/updated`；当前会丢弃失效结果并立即重新同步一次，不占用普通重试预算。
 
 - 托盘图标显示剩余额度整数；绿色、橙色、红色随额度变化；三位数 `100` 会自适应字号，确保三个数字完整显示。
 - 自动按 app-server 返回的额度窗口适配套餐：Plus 以 5 小时额度作为托盘和主卡数据，并在下方显示周额度摘要；Pro 只有周额度时保持原单窗口紧凑布局，不预留空白。
@@ -22,16 +28,18 @@ v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样
 - 单实例运行；重复启动只唤起已有实例。
 - 详情卡弹出时使用 160ms 淡入和 8px 上移动画；隐藏仍立即完成。
 - 支持白天、夜间和跟随系统主题。
-- 支持自定义背景图，以及白天主题的白色蒙层和夜间主题的黑色蒙层。
+- 新版顶部封面使用 `src\CodexQuota\Assets\` 下的嵌入资源。白天为 `Sunrise-Mountains.png`（晨光山景，深色文字），夜间为 `Sunset-Mountains.png`（落日山景，浅色文字）。面板与设置预览响应主题变化，位置与暗度共用。自选图优先且沿用深色蒙层；缺失或损坏时回退到当前主题的山景，不把内置图写入用户目录。经典布局没有自选图时保留纯色背景。
+- 新版顶部封面在“外观 → 背景图设置…”中可拖动、方向键微调、滚轮或滑块缩放（100–300%）、恢复居中。设置预览和实际面板共用裁剪计算。经典版保留全卡背景。自选图共用，封面暗度 `DashboardCoverDarkness` 首次沿用旧 `BackgroundOverlayPercent`，修改后独立保存。
+- 新版 Token 柱悬停时高亮该列并在标题栏显示日期或时间段和简写值，单击锁定显示精确整数；额度读数放在横轴。切换时间范围或账号会清除相应锁点，刷新时尽量保留原时间。
 - Windows 支持时使用原生 DWM 圆角，不支持时使用 WinForms Region 回退。
 - 支持 Codex `account/usage/read` Token 日用量曲线；缺失日期补零。
 - 支持每次本地采样的额度使用曲线，范围包括今日 9:00–20:00、1/6/24 小时、7/30 天。
-- Plus 同时保存 5 小时和周额度样本，可在右键菜单的“额度使用曲线 → 额度窗口”中切换；选择会持久化。Pro 只有周额度时隐藏该子菜单并固定显示周曲线，且不会覆盖用户原有的 Plus 偏好。
+- Plus 同时保存 5 小时和周额度样本，可在图表顶部切换（经典布局：托盘右键“概览图表 → 额度窗口”）；选择会持久化。Pro 只有周额度时隐藏该子菜单并固定显示周曲线，且不会覆盖用户原有的 Plus 偏好。
 - 曲线窗口只影响历史查询和图表标题；托盘图标、主卡大数字和主进度条始终继续跟随 app-server 的主窗口。
 - 额度使用曲线右上角显示所选范围内的累计使用百分比；额度重置导致曲线回落时，按“重置前增量 + 新窗口已使用”继续累计。
-- 可设置充值日期，并按一个自然月计算本地“预计到期”日期；未设置时不显示。
-- 支持通过 Codex app-server 启动 ChatGPT 登录；仍需本机存在 Codex CLI 或官方编辑器插件携带的 Codex 运行组件。
-- 首次运行默认开启开机启动，可从右键菜单关闭。
+- 面板不再重复托盘设置菜单；两种布局均可用刷新按钮、F5 或 Ctrl+R 手动刷新。
+- 支持通过 Codex app-server 启动 ChatGPT 登录；运行组件按 PATH CLI、注册的 Windows Codex 桌面版、官方编辑器插件的顺序查找。
+- 正式版首次运行默认开启开机启动，可从右键菜单关闭；预览版跳过注册及设置入口。
 
 ## 3. 关键用户决定
 
@@ -39,7 +47,7 @@ v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样
 - 只显示主额度，不显示 Spark。
 - 自动刷新失败必须静默，不能弹窗或托盘提醒。
 - 手动刷新必须明确显示成功或失败。
-- 订阅到期只显示日期，不显示小时。
+- 两种布局均已移除预计到期和充值日期设置；不读写旧日期，不影响重置券的真实到期时间。
 - Token 图表默认不显示“今日消耗”汇总值。
 - Token 历史缺失日期必须补零，不能直接跨日连线。
 - UI 自测保持简化；不要为了测试启动多个托盘实例。
@@ -50,7 +58,7 @@ v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样
 Codex app-server 方法：
 
 - `account/rateLimits/read`：Codex 主额度窗口及可选的次额度窗口；不读取 Spark。
-- `account/usage/read`：Token 使用历史。
+- `account/usage/read`：Token 日统计、峰值、累计和连续天数。后台默认 30 分钟一次，失败后 5 分钟再试，手动刷新同时请求。
 - `account/read`：生成稳定的本地账号标识，用于隔离额度采样历史。
 - `account/login/start` / `account/login/cancel`：手动登录流程。
 
@@ -59,18 +67,23 @@ Codex app-server 方法：
 本机设置和数据位于：
 
 - 注册表：`HKCU\Software\CodexQuota`
-- 背景图：`%LocalAppData%\CodexQuota\background.png`
+- 自选背景图副本：`%LocalAppData%\CodexQuota\background.png`
 - 本地额度采样：`%LocalAppData%\CodexQuota\quota-history.jsonl`
 
-这些内容不会随项目文件夹迁移。当前目录已做明显密钥和凭据文件扫描，未发现 `.env`、证书、私钥或硬编码 API Key。
+这些内容不会随项目文件夹迁移。不要上传会话文件、注册表、真实账号截图或本机历史。
+
+本机分析只在打开该页后读取本地 `CODEX_HOME\sessions` 或 `%USERPROFILE%\.codex\sessions` 的 rollout。解析顶层 `token_usage_record` 的响应增量，缓存去重摘要、时间、模型、计数；不持久化本机分析缓存。旧式 `token_count` 不能直接累计。受限扫描最多 2,048 份文件、75,000 条响应、96 MiB/文件、384 MiB/轮，达到上限或发现不完整记录会提示。页面可见时约每分钟更新；切走或收起会取消读取。
 
 ## 5. 主要代码位置
 
 - `src\CodexQuota\Program.cs`：依赖装配和程序入口。
-- `src\CodexQuota\UI\TrayApplicationContext.cs`：托盘菜单、刷新、登录、主题、图表和窗口显示流程。
+- `src\CodexQuota\UI\Tray*.cs`：托盘外壳，异步刷新、账号代际、登录、采样、主题和窗口显示流程。
+- `src\CodexQuota\UI\Dashboard\`：面板状态、布局与命中区、分层绘制、动画和无障碍；页面只在打开详情时创建。
+- `src\CodexQuota\Analytics\`：本机受限增量读取、分桶、去重和模型明细。
 - `src\CodexQuota\UI\DetailsForm.cs`：额度卡片布局、自定义背景和动态内容。
 - `src\CodexQuota\UI\QuotaWindowSummaryControl.cs`：Plus 周额度摘要卡片。
-- `src\CodexQuota\UI\BackgroundSettingsForm.cs`：背景图和蒙层设置。
+- `src\CodexQuota\UI\BackgroundSettingsForm.cs` / `BackgroundPreviewPanel.cs`：预览、位置、暗度和经典背景设置。新版按原图焦点和缩放保存 `DashboardCoverPlacement`，旧配置默认居中。拖动只改草稿，单独调位置不重写图片；更换图片或恢复默认时从居中开始。新版“恢复默认”和经典版“清除图片”都在保存后才删除共享的自选图副本。
+- `src\CodexQuota\UI\Dashboard\CoverCrop.cs` / `DashboardCover.cs`：按卡片尺寸、预览可见区与图片焦点换算，缩放以光标为锚点，卡片内容不跟随图片移动。
 - `src\CodexQuota\UI\HistoryChartControl.cs`：Token/额度曲线绘制。
 - `src\CodexQuota\Codex\CodexAppServerClient.cs`：app-server JSON 行协议和账号接口。
 - `src\CodexQuota\Domain\QuotaParser.cs`：Plus/Pro 主次额度窗口解析及稀疏通知合并。
@@ -82,7 +95,9 @@ Codex app-server 方法：
 
 ## 6. 卡片外观实现说明
 
-当前卡片外观继续沿用已确认的旧版实现：
+新版使用 .NET 8 WinForms、PerMonitorV2 和缓存位图，静态内容与光标/刷新动效分层。图表查询在后台计算，完整样本先累计，再按显示预算提取至多 640 点；锁点会优先保留选中的原始时间。悬停不重建整张底图，窗口隐藏时停止面板计时器。原生圆角与 Region 回退只选一种，不需要 WebView 或额外 UI 运行时。
+
+经典布局继续沿用已确认的旧版实现：
 
 1. `DetailsCardBackground` 绘制自定义背景图与主题蒙层。
 2. `RoundedStatCard` 使用半透明填充绘制两个统计卡片。
@@ -99,32 +114,19 @@ Codex app-server 方法：
 dotnet test .\CodexQuota.sln -c Release -p:NuGetAudit=false
 ```
 
-截至本次修改共有 154 项测试，全部通过。推荐的简化验证入口：
+本次 Release 全量 410 项测试通过（行覆盖 90.87%，分支覆盖 84.61%），Preview 5 框架依赖配置也通过 410 项。托盘使用内存替身；涉及焦点的 WinForms 测试在 Desktop 集合内串行执行，不要在同一桌面并行跑多份测试进程。单实例用例需要正常的 Windows 命名管道权限。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
+# 生成 v2.0 预览单文件，已有同名预览时拒绝覆盖
+powershell -ExecutionPolicy Bypass -File .\scripts\preview.ps1
+
+# 带可移植符号的覆盖率（使用独立输出）
+dotnet test .\CodexQuota.sln -c Release -p:NuGetAudit=false -p:DebugType=portable -p:SelfContained=true -p:PublishSingleFile=false -p:RuntimeIdentifier=win-x64 --collect:"XPlat Code Coverage" --artifacts-path artifacts/coverage-v2 --results-directory artifacts/reports-v2 -m:1 -nr:false -warnaserror
 ```
 
-生成便携版：
+可选检查：为当前测试进程设置 `QUOTA_TEST_PREVIEWS` 到项目 `artifacts\v2-previews-5` 后，执行筛选 `FullyQualifiedName~DashboardRenderTests|FullyQualifiedName~DashboardCoverTests|FullyQualifiedName~BackgroundSettingsFormTests|FullyQualifiedName~CoverEditorTests` 可生成模拟数据 PNG。将 `CODEX_QUOTA_HISTORY_BENCHMARK` 设为 `1` 并筛选 `FullyQualifiedName~QuotaHistoryPerformanceTests` 可运行 86,400 条合成记录测试；配合 `--logger "console;verbosity=detailed"` 查看计时。计时不作为断言。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\publish.ps1
-```
-
-注意：`publish.ps1` 会清空 `dist` 后只生成便携版。当前 `dist` 中是 .NET 8 依赖版，在明确要求改为便携版前不要运行该脚本。若以后要重新生成依赖版，运行：
-
-```powershell
-dotnet publish .\src\CodexQuota\CodexQuota.csproj `
-  -c Release -r win-x64 --self-contained false `
-  -p:Version=1.1.0 `
-  -p:PublishSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=false `
-  -p:EnableCompressionInSingleFile=false `
-  -p:NuGetAudit=false `
-  -o .\dist-net8
-```
-
-发布时同步更新版本参数和文件名，例如将 `dist-net8\CodexQuota.exe` 命名为 `dist\CodexQuota-net8-x64-v1.1.exe`。不要在正在运行程序时覆盖对应 EXE。
+`scripts\verify.ps1` 是自包含验证版入口，会重建 `artifacts\verify`。正式便携版脚本 `scripts\publish.ps1` **会清空 dist**，没有明确发布要求不得运行。源码已进入 v2，不要通过覆盖版本号伪造 v1.1。正式发布时按当次要求选择框架依赖版或便携版，先确认用户已通过托盘菜单优雅退出。
 
 依赖版运行环境安装命令：
 
@@ -134,21 +136,20 @@ winget install Microsoft.DotNet.DesktopRuntime.8
 
 ## 8. 已知限制
 
-- 预计到期是充值日期加一个自然月的本地估算，不是 OpenAI 返回的真实订阅到期时间。
 - `account/usage/read` 返回什么粒度就只能展示什么粒度；目前没有可靠的官方逐小时 Token 消耗桶。
 - 当前版本没有玻璃材质或背景模糊功能。
 - 框架依赖版必须安装 x64 .NET 8 Windows Desktop Runtime。
-- 额度范围累计值以范围内第一条本地采样为基线。5 小时和周额度历史按窗口时长隔离，旧版未记录窗口时长的采样按周额度兼容。v1.0 在 Plus 下只采样 5 小时主窗口，周额度曲线从运行 v1.1 后逐步积累。历史数据没有额度周期 ID，采样值下降会按额度重置处理。若两次采样之间发生重置，且新窗口使用率已经追平或超过上次采样值，仅凭现有百分比序列无法识别这次重置。
+- 额度范围累计值以范围内第一条本地采样为基线。5 小时和周额度历史按窗口时长隔离，旧版未记录窗口时长的采样按周额度兼容。v1.0 在 Plus 下只采样 5 小时主窗口，周额度曲线从运行 v1.1 后逐步积累。v2 在新样本中附带窗口重置时间；同一未过期周期内 1–2 个百分点的向下修正不当作重置。旧记录或长时间停机导致的信息缺口无法还原，区间值不是官方计费明细。
 
 ## 9. 迁移到另一台电脑
 
 1. 克隆 `https://github.com/J-X-lab/codex-quota-tray.git`，或复制本地项目文件夹。
 2. 从 GitHub 克隆后，按第 7 节构建程序。已有本地发布版时可直接使用。
 3. 当前 `dist` 版本需先安装 Desktop Runtime。
-4. 确保已安装并登录 Codex CLI，或安装官方 Codex VS Code/Cursor 插件。
+4. 确保已安装并登录 Codex CLI、Windows Codex 桌面版或官方 Codex VS Code/Cursor 插件。
 5. 如果仍未登录，使用托盘右键菜单“账号登录…”。
 6. 第一次运行只启动一个 EXE；不要同时启动便携版和依赖版。
-7. 右键选择“背景图设置…”可更换图片并调整主题蒙层。
+7. 右键托盘图标选择“外观 → 背景图设置…”可更换图片、在预览上拖动和缩放封面，或调节暗度和经典蒙层。
 
 交给新 Codex 时，可直接说：
 

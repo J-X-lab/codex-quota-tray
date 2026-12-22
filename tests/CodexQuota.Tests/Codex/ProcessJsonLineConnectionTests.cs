@@ -5,6 +5,29 @@ namespace CodexQuota.Tests.Codex;
 public sealed class ProcessJsonLineConnectionTests
 {
     [Fact]
+    public async Task Dispose_SendsEofAndDrainsFinalAcknowledgement()
+    {
+        var dir = Directory.CreateTempSubdirectory("Quota graceful ");
+        try
+        {
+            var command = Path.Combine(dir.FullName, "finish.cmd");
+            await File.WriteAllTextAsync(command, "@echo off\r\nmore >nul\r\necho drained\r\n");
+            var connection = new ProcessJsonLineConnection(new CodexCommand(command, true));
+            var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            connection.LineReceived += (_, line) => received.TrySetResult(line);
+            await connection.StartAsync(CancellationToken.None);
+            await connection.WriteLineAsync("start", CancellationToken.None);
+            await connection.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(received.Task.IsCompletedSuccessfully);
+            Assert.Equal("drained", await received.Task);
+            await connection.DisposeAsync();
+            await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+                connection.WriteLineAsync("too late", CancellationToken.None));
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task Connection_WritesAndReceivesUtf8JsonLine()
     {
         var command = new CodexCommand(

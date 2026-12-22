@@ -16,13 +16,15 @@ public static class CodexCommandResolver
         return ResolveCore(
             pathValue,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            searchIdeExtensions);
+            searchIdeExtensions,
+            DesktopRuntime.TryFind);
     }
 
     internal static CodexCommand ResolveCore(
         string? pathValue,
         string? userProfile,
-        bool searchIdeExtensions)
+        bool searchIdeExtensions,
+        Func<string?>? findDesktop = null)
     {
         if (!string.IsNullOrWhiteSpace(pathValue))
         {
@@ -40,6 +42,9 @@ public static class CodexCommandResolver
 
         if (searchIdeExtensions && !string.IsNullOrWhiteSpace(userProfile))
         {
+            if (findDesktop?.Invoke() is { } desktop && File.Exists(desktop))
+                return CreateCommand(desktop);
+
             foreach (var extensionRoot in GetIdeExtensionRoots(userProfile))
             {
                 foreach (var extensionDirectory in GetOpenAiExtensions(extensionRoot))
@@ -58,6 +63,7 @@ public static class CodexCommandResolver
 
     private static CodexCommand? TryResolveDirectory(string directory)
     {
+        if (!Path.IsPathFullyQualified(directory)) return null;
         foreach (var entryName in EntryNames)
         {
             string candidate;

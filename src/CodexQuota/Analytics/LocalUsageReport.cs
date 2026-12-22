@@ -1,0 +1,50 @@
+namespace CodexQuota.Analytics;
+
+public enum LocalUsageRange
+{
+    Hour1,
+    Hours6,
+    Hours24,
+    Days7,
+    Days30
+}
+
+/// <summary>Device-wide statistics from local rollouts, not an account balance or a billing estimate.</summary>
+public sealed record LocalUsageReport(
+    LocalUsageRange Range,
+    DateTimeOffset AsOf,
+    TokenTotals Totals,
+    IReadOnlyList<UsageBucket> Buckets,
+    IReadOnlyList<ModelUsage> Models,
+    bool IsPartial)
+{
+    internal LocalUsageReport ForModel(ModelUsage model) => this with
+    {
+        Totals = model.Totals,
+        Buckets = Buckets.Select((bucket, index) =>
+            new UsageBucket(bucket.Start, model.ByBucket.GetValueOrDefault(index))).ToArray()
+    };
+}
+
+public sealed record UsageBucket(DateTimeOffset Start, TokenTotals Totals);
+public sealed record ModelUsage(string Model, TokenTotals Totals)
+{
+    internal IReadOnlyDictionary<int, TokenTotals> ByBucket { get; init; } =
+        System.Collections.Immutable.ImmutableDictionary<int, TokenTotals>.Empty;
+}
+
+public readonly record struct TokenTotals(
+    long Input,
+    long CachedInput,
+    long Output,
+    long Reasoning,
+    long Total,
+    int Responses)
+{
+    public double? CacheHitPercent => Input > 0 ? 100d * CachedInput / Input : null;
+
+    internal static TokenTotals Sum(TokenTotals left, TokenTotals right) =>
+        new(left.Input + right.Input, left.CachedInput + right.CachedInput,
+            left.Output + right.Output, left.Reasoning + right.Reasoning,
+            left.Total + right.Total, left.Responses + right.Responses);
+}

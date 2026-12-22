@@ -14,6 +14,8 @@ public sealed class RefreshCoordinator : IAsyncDisposable
     private Task<RefreshOutcome>? _activeRefresh;
     private QuotaSnapshot? _currentSnapshot;
     private bool _disposed;
+    private int _session;
+    private bool _signedIn;
 
     public RefreshCoordinator(
         IQuotaSource source,
@@ -24,6 +26,7 @@ public sealed class RefreshCoordinator : IAsyncDisposable
         _delay = delay;
         _currentSnapshot = initialSnapshot;
         _source.QuotaUpdated += OnQuotaUpdated;
+        if (_source is IAccountSessionSource accounts) accounts.AccountChanged += OnAccountChanged;
     }
 
     public event EventHandler<QuotaSnapshot>? SnapshotChanged;
@@ -67,6 +70,7 @@ public sealed class RefreshCoordinator : IAsyncDisposable
 
         _disposed = true;
         _source.QuotaUpdated -= OnQuotaUpdated;
+        if (_source is IAccountSessionSource accounts) accounts.AccountChanged -= OnAccountChanged;
         await _source.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -74,17 +78,27 @@ public sealed class RefreshCoordinator : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         Exception? lastError = null;
+        var allowResync = true;
         for (var attempt = 0; attempt < RetryDelays.Length + 1; attempt++)
         {
+            var session = Volatile.Read(ref _session);
             try
             {
                 var snapshot = await _source.ReadAsync(cancellationToken).ConfigureAwait(false);
-                SetSnapshot(snapshot);
+                SetSnapshot(snapshot, session);
                 return new RefreshOutcome(true, snapshot, null);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (InvalidDataException) when (allowResync && session != Volatile.Read(ref _session) &&
+                Volatile.Read(ref _signedIn))
+            {
+                // On startup app-server may announce the signed-in session after initialize.
+                // Discard pre-announcement responses, without charging a network retry.
+                allowResync = false;
+                attempt--;
             }
             catch (Exception error)
             {
@@ -123,10 +137,22 @@ public sealed class RefreshCoordinator : IAsyncDisposable
 
     private void OnQuotaUpdated(object? sender, QuotaSnapshot snapshot) => SetSnapshot(snapshot);
 
-    private void SetSnapshot(QuotaSnapshot snapshot)
+    private void OnAccountChanged(bool signedIn)
     {
         lock (_gate)
         {
+            _currentSnapshot = null;
+            Volatile.Write(ref _signedIn, signedIn);
+            Interlocked.Increment(ref _session);
+        }
+    }
+
+    private void SetSnapshot(QuotaSnapshot snapshot, int? session = null)
+    {
+        lock (_gate)
+        {
+            if (session.HasValue && session.Value != _session)
+                throw new InvalidDataException("Account changed during refresh.");
             _currentSnapshot = snapshot;
         }
 

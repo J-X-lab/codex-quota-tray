@@ -1,0 +1,187 @@
+using System.Security;
+using CodexQuota.SystemIntegration;
+using CodexQuota.UI.Dashboard;
+
+namespace CodexQuota.UI;
+
+public sealed partial class TrayApplicationContext
+{
+    private readonly ContextMenuStrip _menu = new();
+    private readonly HashSet<ToolStripItem> _persistent = [];
+    private readonly SettingsContextMenuController _contextMenuController;
+    private readonly ToolStripMenuItem _quotaRanges = new("额度范围");
+    private readonly ToolStripMenuItem _tokenRanges = new("Token 范围");
+    private readonly ToolStripSeparator _classicDivider = new();
+    private readonly ToolStripMenuItem _loginMenuItem = new("账号登录…");
+    private readonly ToolStripMenuItem _windows = new("额度窗口");
+    private readonly Dictionary<ToolStripMenuItem, Func<bool>> _checks = [];
+
+    private void CreateMenu()
+    {
+        _menu.Opening += (_, _) => SyncMenu();
+        _loginMenuItem.Click += async (_, _) => await LoginAsync();
+        var interval = new ToolStripMenuItem("刷新间隔");
+        _menu.Items.Add(interval);
+        foreach (var value in AppSettingsService.SupportedRefreshIntervals)
+        {
+            var text = value.TotalSeconds < 60 ? $"{value.TotalSeconds:0} 秒" : $"{value.TotalMinutes:0} 分钟";
+            Toggle(interval.DropDownItems, text, () => value == _settings.RefreshInterval, () =>
+            {
+                _settings.SetRefreshInterval(value);
+                _scheduler.SetRefreshInterval(value);
+            });
+        }
+        var appearance = new ToolStripMenuItem("外观");
+        _menu.Items.Add(appearance);
+        var options = appearance.DropDownItems;
+        foreach (var (name, mode) in new[] { ("跟随系统", AppThemeMode.FollowSystem),
+            ("白天", AppThemeMode.Light), ("夜间", AppThemeMode.Dark) })
+            Toggle(options, name, () => _settings.ThemeMode == mode, () => SetTheme(mode));
+        options.Add(new ToolStripSeparator());
+        options.Add("背景图设置…", null, (_, _) => ConfigureBackground());
+        Toggle(options, "经典布局", () => _settings.ClassicLayout, SwitchLayout, false);
+        CreateChartMenus();
+        if (!_preview)
+            Toggle(_menu.Items, "开机自动启动", () => _startupService.IsEnabled,
+                () => _startupService.SetEnabled(!_startupService.IsEnabled));
+        _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(_loginMenuItem);
+        _menu.Items.Add("退出", null, (_, _) => ExitThread());
+    }
+
+    private void CreateChartMenus()
+    {
+        var charts = new ToolStripMenuItem("概览图表");
+        _menu.Items.Add(charts);
+        var items = charts.DropDownItems;
+        Toggle(items, "额度曲线", () => _settings.ShowQuotaHistory, () =>
+        {
+            _settings.SetShowQuotaHistory(!_settings.ShowQuotaHistory);
+            ApplyChartVisibility();
+        });
+        Toggle(items, "Token 日用量", () => _settings.ShowUsageHistory, () =>
+        {
+            _settings.SetShowUsageHistory(!_settings.ShowUsageHistory);
+            ApplyChartVisibility();
+        });
+        // Only classic needs duplicate range controls: the new dashboard has its own selectors.
+        items.Add(_classicDivider);
+        Toggle(_windows.DropDownItems, "5 小时额度", () => Selection.WindowDurationMinutes == 300,
+            () => ChangeWindow(QuotaHistoryWindowMode.FiveHour));
+        Toggle(_windows.DropDownItems, "周额度", () => Selection.WindowDurationMinutes == 10080,
+            () => ChangeWindow(QuotaHistoryWindowMode.Weekly));
+        items.Add(_windows);
+        string[] labels = ["今日 9:00–20:00", "1 小时", "6 小时", "24 小时", "7 天", "30 天"];
+        foreach (var range in Enum.GetValues<QuotaHistoryRange>())
+            Toggle(_quotaRanges.DropDownItems, labels[(int)range], () => _settings.QuotaRange == range, () => ChangeRange(range));
+        items.Add(_quotaRanges);
+        foreach (var range in Enum.GetValues<UsageHistoryRange>())
+            Toggle(_tokenRanges.DropDownItems, $"{DashText.DayCount(range)} 天",
+                () => _settings.UsageRange == range, () => _settings.SetUsageRange(range));
+        items.Add(_tokenRanges);
+    }
+
+    private void SyncChartOptions()
+    {
+        var quota = _settings.ClassicLayout && _settings.ShowQuotaHistory;
+        var tokens = _settings.ClassicLayout && _settings.ShowUsageHistory;
+        _windows.Visible = quota && Selection.CanSwitch;
+        _quotaRanges.Visible = quota;
+        _tokenRanges.Visible = tokens;
+        _classicDivider.Visible = quota || tokens;
+    }
+
+    private void Toggle(ToolStripItemCollection parent, string text, Func<bool> read, Action write, bool sticky = true)
+    {
+        var item = new ToolStripMenuItem(text);
+        parent.Add(item);
+        _checks.Add(item, read);
+        item.Click += (_, _) => Change(write);
+        if (sticky) _persistent.Add(item);
+    }
+
+    private void Change(Action write)
+    {
+        try { write(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            MessageBox.Show("当前设置无法保存，请检查 Windows 用户权限。", "Codex 额度",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        SyncMenu();
+        ApplyView();
+    }
+
+    private void SyncMenu()
+    {
+        SyncChartOptions();
+        foreach (var pair in _checks)
+        {
+            try { pair.Key.Checked = pair.Value(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                pair.Key.Enabled = false;
+            }
+        }
+    }
+
+    private void SwitchLayout()
+    {
+        _settings.SetClassicLayout(!_settings.ClassicLayout);
+        var wasOpen = PanelVisible;
+        DisposePanel();
+        if (wasOpen) ShowDetailsCore();
+    }
+
+    private void ChangeRange(QuotaHistoryRange range)
+    {
+        if (_settings.QuotaRange == range) return;
+        _settings.SetQuotaRange(range);
+        ClearTrend();
+        RefreshTrend();
+    }
+
+    private void ChangeWindow(QuotaHistoryWindowMode mode)
+    {
+        if (!Selection.CanSwitch || _settings.QuotaWindowMode == mode) return;
+        _settings.SetQuotaWindowMode(mode);
+        ClearTrend();
+        RefreshTrend();
+    }
+
+    private void ApplyChartVisibility()
+    {
+        Classic?.ConfigureCharts(_settings.ShowUsageHistory, _settings.ShowQuotaHistory);
+        if (_settings.ShowQuotaHistory) RefreshTrend();
+        else CancelTrend();
+    }
+
+    private void SetTheme(AppThemeMode mode)
+    {
+        _settings.SetThemeMode(mode);
+        ApplyTheme();
+    }
+
+    private async void OnCommand(DashAction action)
+    {
+        if (_shuttingDown) return;
+        switch (action)
+        {
+            case DashAction.Refresh: await RefreshManuallyAsync(); break;
+            case DashAction.SignIn: await LoginAsync(); break;
+            case DashAction.Theme:
+                Change(() => SetTheme(_theme == ResolvedTheme.Dark ? AppThemeMode.Light : AppThemeMode.Dark));
+                break;
+            case DashAction.FiveHours: Change(() => ChangeWindow(QuotaHistoryWindowMode.FiveHour)); break;
+            case DashAction.Weekly: Change(() => ChangeWindow(QuotaHistoryWindowMode.Weekly)); break;
+            case >= DashAction.QuotaHour and <= DashAction.QuotaWork:
+                var period = action == DashAction.QuotaWork ? QuotaHistoryRange.Today9To20 :
+                    QuotaHistoryRange.Hour1 + (action - DashAction.QuotaHour);
+                Change(() => ChangeRange(period));
+                break;
+            case >= DashAction.CloudWeek and <= DashAction.CloudQuarter:
+                Change(() => _settings.SetUsageRange((UsageHistoryRange)(action - DashAction.CloudWeek)));
+                break;
+        }
+    }
+}

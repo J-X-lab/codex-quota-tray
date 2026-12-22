@@ -41,8 +41,6 @@ internal static class Program
             var startupService = new StartupService(
                 new RegistryStartupStore(),
                 executablePath);
-            var subscriptionDateService = new SubscriptionDateService(
-                new RegistrySubscriptionDateStore());
             var settingsDirectory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "CodexQuota");
@@ -55,7 +53,6 @@ internal static class Program
             var context = new TrayApplicationContext(
                 scheduler,
                 startupService,
-                subscriptionDateService,
                 backgroundSettingsService,
                 appSettingsService,
                 client,

@@ -1,0 +1,386 @@
+using System.Drawing;
+using System.Runtime.ExceptionServices;
+using System.Windows.Forms;
+using CodexQuota.Analytics;
+using CodexQuota.UI.Dashboard;
+using static CodexQuota.Tests.UI.DashboardLayoutTests;
+
+namespace CodexQuota.Tests.UI;
+
+[Collection("Desktop")]
+public class DashboardFormTests
+{
+    [Fact]
+    public void KeyboardEnteringGraphReleasesButtonFocusAndAnnouncesMissingData()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            form.Open(new(0, 0, 1200, 900), false);
+            for (var i = 0; i < 3; i++) form.HandleKey(Keys.Tab);
+            Assert.Equal(DashAction.Close, form.FocusAction);
+            form.HandleKey(Keys.Left);
+            Assert.Null(form.FocusAction);
+            Assert.Null(form.AccessibilityObject.GetFocused());
+            Assert.Contains("%", form.AccessibleDescription);
+            Assert.False(form.HandleKey(Keys.Enter));
+            Assert.True(form.Visible);
+            form.Update(s => s.WithCloud(null, s.CloudRange) with { Page = DashPage.Account, CloudUnavailable = true });
+            Assert.Contains("暂不可用", form.AccessibleDescription);
+            form.Update(s => s with { Page = DashPage.Device, Device = null, DeviceState = LoadState.Failed });
+            Assert.Contains("无法读取", form.AccessibleDescription);
+        });
+    }
+
+    [Fact]
+    public void SelectedModelFollowsItsRankingAndClearsOnlyWhenMissing()
+    {
+        var state = DashboardRenderTests.Example(DashPage.Device, Plus);
+        var report = state.Device!;
+        var selected = report.Models[2];
+        var filter = state.Filter(selected);
+        var changed = report with { Models = [new("new", default), .. report.Models] };
+        var next = filter.WithLocal(changed);
+        Assert.Equal(selected.Model, next.SelectedModel?.Model);
+        Assert.Equal(3, next.ModelOffset);
+        var gone = next.WithLocal(report with { Models = report.Models.Take(2).ToArray() });
+        Assert.Null(gone.SelectedModel);
+        Assert.Equal(0, gone.ModelOffset);
+    }
+
+    [Fact]
+    public void LocalProbeFollowsOriginalTimeInsteadOfDriftingWithRefresh()
+    {
+        Sta(() =>
+        {
+            var report = DashboardRenderTests.Example(DashPage.Device, Plus).Device!;
+            LocalUsageReport Later(int minutes) => report with
+            {
+                AsOf = report.AsOf.AddMinutes(minutes),
+                Buckets = report.Buckets.Select(b => b with { Start = b.Start.AddMinutes(minutes) }).ToArray()
+            };
+            using var form = new DashboardForm((_, _) => Task.FromResult(report));
+            form.Open(new(0, 0, 1200, 900), false);
+            form.Execute(DashAction.Device);
+            form.HandleKey(Keys.Right);
+            Assert.Equal(23, form.Probe?.Index);
+            Assert.Contains($"–{report.AsOf.LocalDateTime:HH:mm}", form.AccessibleDescription);
+            form.Update(s => s.WithLocal(Later(5)));
+            Assert.Equal(23, form.Probe?.Index);
+            form.Update(s => s.WithLocal(Later(31)));
+            Assert.Equal(22, form.Probe?.Index);
+            form.Update(s => s.WithLocal(Later(61)));
+            Assert.Equal(22, form.Probe?.Index);
+            form.Update(s => s.WithLocal(Later(1441)));
+            Assert.Null(form.Probe);
+        });
+    }
+
+    [Fact]
+    public void HiddenDashboardDoesNotLeaveAnimationOrRefreshTimersRunning()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            form.Open(new(0, 0, 1200, 900));
+            var timer = (System.Windows.Forms.Timer)typeof(DashboardForm).GetField("_timer",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(form)!;
+            var end = DateTime.UtcNow.AddSeconds(2);
+            while (timer.Enabled && DateTime.UtcNow < end) { Application.DoEvents(); Thread.Sleep(5); }
+            Assert.False(timer.Enabled);
+            Assert.Equal(1, form.Opacity);
+            using var bmp = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(bmp, form.ClientRectangle);
+            var before = form.Bounds;
+            form.Execute(DashAction.Account);
+            form.DrawToBitmap(bmp, form.ClientRectangle);
+            Assert.Equal(before, form.Bounds);
+            form.Update(s => s with { Refreshing = true });
+            Assert.Equal(SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast, timer.Enabled);
+            form.Hide();
+            Assert.False(timer.Enabled);
+            form.Open(new(0, 0, 1200, 900), false);
+            Assert.False(timer.Enabled);
+            form.Hide();
+            Assert.False(timer.Enabled);
+        });
+    }
+
+    [Fact]
+    public void RealMouseHandlersExposeHoverRefreshAndLockWithoutTrayMenu()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            form.Open(new(0, 0, 1200, 900), false);
+            var invoked = new List<DashAction>();
+            form.Command += invoked.Add;
+            var size = form.Width / (float)DashboardLayout.Width;
+            void Mouse(string method, Point center, MouseButtons button = MouseButtons.None)
+            {
+                var location = new Point((int)(center.X * size), (int)(center.Y * size));
+                typeof(DashboardForm).GetMethod("OnMouse" + method,
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(form, [new MouseEventArgs(button, 1, location.X, location.Y, 0)]);
+            }
+            var target = form.LayoutMap.Targets.First(t => t.Action == DashAction.Refresh).Bounds;
+            Mouse("Move", target.Location + new Size(7, 7));
+            Assert.Equal(Cursors.Hand, form.Cursor);
+            Mouse("Click", target.Location + new Size(7, 7), MouseButtons.Left);
+            Assert.Equal([DashAction.Refresh], invoked);
+            var r = form.LayoutMap.Plots.First().Bounds;
+            Mouse("Move", r.Location + new Size(10, 10));
+            Assert.Equal(Cursors.Cross, form.Cursor);
+            Mouse("Click", r.Location + new Size(10, 10), MouseButtons.Left);
+            Assert.True(form.Probe?.Locked);
+            Mouse("Leave", Point.Empty);
+            Assert.True(form.Probe?.Locked);
+            Mouse("Click", r.Location + new Size(10, 10), MouseButtons.Right);
+            Assert.Equal([DashAction.Refresh], invoked);
+            Assert.DoesNotContain(form.LayoutMap.Targets, button => button.Title == "设置");
+            var bars = form.LayoutMap.Plots.Single(p => p.Kind == PlotKind.Account).Bounds;
+            Mouse("Click", bars.Location + new Size(42, 15), MouseButtons.Left);
+            Assert.Equal(PlotKind.Account, form.Probe?.Kind);
+            var selected = form.Probe;
+            foreach (var action in new[] { DashAction.Refresh, DashAction.Pin, DashAction.Theme })
+            {
+                var rect = form.LayoutMap.Targets.Single(t => t.Action == action).Bounds;
+                Mouse("Click", rect.Location + new Size(7, 7), MouseButtons.Left);
+                Assert.Equal(selected, form.Probe);
+            }
+            form.Update(s => s with { ShowCloud = false });
+            Assert.Null(form.Probe);
+            form.HandleKey(Keys.Shift | Keys.Tab);
+            Assert.Equal(DashAction.Refresh, form.FocusAction);
+            form.HandleKey(Keys.Space);
+            Assert.Equal(3, invoked.Count(a => a == DashAction.Refresh));
+            form.Close();
+            Assert.False(form.IsDisposed);
+            Assert.False(form.Visible);
+        });
+    }
+
+    [Fact]
+    public void ModelPaginationAndRetryAreLocalOnly()
+    {
+        Sta(() =>
+        {
+            var report = DashboardRenderTests.Example(DashPage.Device, Plus).Device!;
+            var pages = report with { Models = [.. report.Models, new("other", default)] };
+            var calls = 0;
+            using var form = new DashboardForm((_, _) => ++calls == 1 ?
+                Task.FromException<LocalUsageReport>(new IOException()) : Task.FromResult(pages));
+            form.Open(new(0, 0, 1200, 900), false);
+            form.HandleKey(Keys.Control | Keys.D3);
+            Assert.Equal(LoadState.Failed, form.State.DeviceState);
+            Assert.True(form.LayoutMap.Has(DashAction.LocalRetry));
+            form.Execute(DashAction.LocalRetry);
+            Assert.Equal(LoadState.Loaded, form.State.DeviceState);
+            form.Execute(DashAction.NextModels);
+            Assert.Equal(3, form.State.ModelOffset);
+            Assert.False(form.LayoutMap.Has(DashAction.ModelSecond));
+            form.Execute(DashAction.ModelFirst);
+            Assert.Equal("other", form.State.SelectedModel?.Model);
+            form.Execute(DashAction.PreviousModels);
+            Assert.Null(form.State.SelectedModel);
+            Assert.Equal(0, form.State.ModelOffset);
+            Assert.Equal(2, calls);
+            form.HandleKey(Keys.Control | Keys.D2);
+            Assert.Equal(DashPage.Account, form.State.Page);
+            form.HandleKey(Keys.Control | Keys.P);
+            Assert.True(form.State.Pinned);
+        });
+    }
+
+    [Fact]
+    public void ScreenReaderCanFindAndInvokeCurrentPageActionsWithoutStaleControls()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            form.Open(new(0, 0, 1200, 900), false);
+            var panel = form.AccessibilityObject;
+            Assert.Equal(form.LayoutMap.Targets.Count, panel.GetChildCount());
+            Assert.Null(panel.GetChild(-1));
+            Assert.Null(panel.GetChild(999));
+            var children = Enumerable.Range(0, panel.GetChildCount()).Select(i => panel.GetChild(i)!).ToArray();
+            Assert.All(children, child =>
+            {
+                Assert.NotEmpty(child.Name!);
+                Assert.Equal(AccessibleRole.PushButton, child.Role);
+                Assert.Equal(panel, child.Parent);
+                Assert.True(form.Bounds.Contains(child.Bounds));
+                Assert.Equal(child.Name, panel.HitTest(child.Bounds.Left + 3, child.Bounds.Top + 3)?.Name);
+            });
+            Assert.Contains("Ctrl", children.Single(c => c.Name == "固定面板").KeyboardShortcut);
+            var weekly = children.Single(c => c.Name == "周");
+            var account = children.Single(c => c.Name == "账号统计");
+            form.HandleKey(Keys.Tab);
+            Assert.Equal("切换深浅主题", panel.GetFocused()?.Name);
+            Assert.True(panel.GetFocused()!.State.HasFlag(AccessibleStates.Focused));
+            account.DoDefaultAction();
+            Assert.Equal(DashPage.Account, form.State.Page);
+            Assert.True(account.State.HasFlag(AccessibleStates.Selected));
+            Assert.True(weekly.State.HasFlag(AccessibleStates.Invisible));
+            var actions = new List<DashAction>();
+            form.Command += actions.Add;
+            weekly.DoDefaultAction();
+            Assert.Empty(actions);
+            form.Update(s => s with { Refreshing = true });
+            Assert.True(children.Single(c => c.Name == "刷新").State.HasFlag(AccessibleStates.Unavailable));
+        });
+    }
+
+    [Fact]
+    public void ModelSelectionFiltersTimelineAndTotalsWithoutAnotherDiskRead()
+    {
+        Sta(() =>
+        {
+            var reads = 0;
+            var sample = DashboardRenderTests.Example(DashPage.Device, Plus).Device!;
+            using var form = new DashboardForm((_, _) => { reads++; return Task.FromResult(sample); });
+            form.Open(new(0, 0, 1200, 900), false);
+            form.Execute(DashAction.Device);
+            var model = sample.Models[1];
+            var target = Assert.Single(form.LayoutMap.Targets, t => t.Title.Contains(model.Model));
+            form.Execute(target.Action);
+            Assert.Equal(model.Totals.Total, form.State.LocalPlot.Points.Sum(p => p.Value));
+            Assert.True(form.LayoutMap.Targets.Single(t => t.Action == target.Action).Selected);
+            form.HandleKey(Keys.Escape);
+            Assert.True(form.Visible);
+            Assert.Equal(sample.Totals.Total, form.State.LocalPlot.Points.Sum(p => p.Value));
+            Assert.Equal(1, reads);
+        });
+    }
+
+    [Fact]
+    public void LockedPointSurvivesNewSamplesAndArrowKeysCanSwitchPlots()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            form.Open(new(0, 0, 1200, 900), false);
+            Assert.True(form.HandleKey(Keys.Left));
+            var old = form.Probe!;
+            var plot = form.State.QuotaPlot;
+            var values = plot.Points.Skip(2).ToArray();
+            form.Update(s => s with { QuotaPlot = plot with { Points = values } });
+            Assert.Equal(old with { Index = old.Index - 2 }, form.Probe);
+            Assert.True(form.HandleKey(Keys.Down));
+            Assert.Equal(PlotKind.Account, form.Probe?.Kind);
+            Assert.True(form.HandleKey(Keys.Up));
+            Assert.Equal(PlotKind.Quota, form.Probe?.Kind);
+            form.Update(s => s with { ShowQuota = false });
+            Assert.Null(form.Probe);
+        });
+    }
+
+    [Fact]
+    public void DashboardSupportsNavigationShortcutsPinAndDismiss()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            var actions = new List<DashAction>();
+            form.Command += actions.Add;
+            form.Open(new Rectangle(0, 0, 1400, 900), animate: false);
+            var bottom = form.Bottom;
+            form.Execute(DashAction.Account);
+            Assert.Equal(DashPage.Account, form.State.Page);
+            Assert.Equal(bottom, form.Bottom);
+            Assert.True(form.HandleKey(Keys.Control | Keys.D1));
+            Assert.Equal(DashPage.Overview, form.State.Page);
+            form.Execute(DashAction.Pin);
+            form.DismissIfUnpinned();
+            Assert.True(form.Visible);
+            Assert.True(form.HandleKey(Keys.F5));
+            Assert.Contains(DashAction.Refresh, actions);
+            form.Update(state => state with { Refreshable = false });
+            form.HandleKey(Keys.F5);
+            Assert.Single(actions);
+            form.HandleKey(Keys.Tab);
+            Assert.NotNull(form.FocusAction);
+            form.HandleKey(Keys.Escape);
+            Assert.False(form.Visible);
+            Assert.False(form.State.Pinned);
+        });
+    }
+
+    [Fact]
+    public void PointerInspectionKeepsBaseLayerAndClickLocksSelectedPoint()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            form.Open(new(0, 0, 1200, 900), false);
+            using var frame = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(frame, form.ClientRectangle);
+            var cached = form.RasterCount;
+            var plot = form.LayoutMap.Plots[0].Bounds;
+            for (var x = plot.Left; x < plot.Right; x++)
+                form.Inspect(new Point(x, plot.Top + 20), false);
+            Assert.NotNull(form.Probe);
+            form.Inspect(new Point(plot.Left + 10, plot.Top + 10), true);
+            Assert.True(form.Probe?.Locked);
+            form.Inspect(Point.Empty, false);
+            Assert.NotNull(form.Probe);
+            form.DrawToBitmap(frame, form.ClientRectangle);
+            Assert.Equal(cached, form.RasterCount);
+            form.HandleKey(Keys.Left);
+            form.HandleKey(Keys.Escape);
+            Assert.Null(form.Probe);
+            Assert.True(form.Visible);
+            form.DismissIfUnpinned();
+            Assert.False(form.Visible);
+        });
+    }
+
+    [Fact]
+    public void OnlyOpeningLocalPageReadsAndOldRequestsCannotReplaceNewerRange()
+    {
+        Sta(() =>
+        {
+            var requests = new List<(CancellationToken Token, TaskCompletionSource<LocalUsageReport> Source)>();
+            using var form = new DashboardForm((_, token) =>
+            {
+                var source = new TaskCompletionSource<LocalUsageReport>();
+                requests.Add((token, source));
+                return source.Task;
+            });
+            form.Open(new(0, 0, 1200, 900), false);
+            form.Execute(DashAction.Account);
+            Assert.Empty(requests);
+            form.Execute(DashAction.Device);
+            Assert.Single(requests);
+            form.Execute(DashAction.LocalHour);
+            Assert.True(requests[0].Token.IsCancellationRequested);
+            requests[1].Source.SetResult(new(LocalUsageRange.Hour1, Now, default, [], [], false));
+            requests[0].Source.SetResult(new(LocalUsageRange.Hours24, Now, default, [], [], true));
+            Application.DoEvents();
+            Assert.Equal(LocalUsageRange.Hour1, form.State.Device?.Range);
+            form.Execute(DashAction.LocalWeek);
+            form.Hide();
+            Assert.True(requests.Last().Token.IsCancellationRequested);
+        });
+    }
+
+    private static DashboardForm Panel()
+    {
+        var form = new DashboardForm();
+        form.Update(_ => DashboardRenderTests.Example(DashPage.Overview, Plus));
+        return form;
+    }
+
+    internal static void Sta(Action action)
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try { action(); } catch (Exception ex) { error = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(15)));
+        if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
+    }
+}

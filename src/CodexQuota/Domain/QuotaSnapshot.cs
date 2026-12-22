@@ -6,4 +6,9 @@ public sealed record QuotaSnapshot(
     long? WindowDurationMinutes,
     DateTimeOffset? ResetsAt,
     DateTimeOffset ObservedAt,
-    QuotaWindowSnapshot? SecondaryWindow = null);
+    QuotaWindowSnapshot? SecondaryWindow = null,
+    QuotaBenefits? Benefits = null)
+{
+    // In-memory only. This is distinct from the legacy history key returned by account/read.
+    internal string? AccountStamp { get; init; }
+}

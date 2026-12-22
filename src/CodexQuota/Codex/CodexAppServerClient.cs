@@ -6,7 +6,7 @@ using CodexQuota.Domain;
 
 namespace CodexQuota.Codex;
 
-public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IAccountAuthSource
+public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IAccountAuthSource, IAccountSessionSource
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
@@ -21,8 +21,9 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
     private readonly ConcurrentDictionary<string, TaskCompletionSource<AccountLoginResult>>
         _pendingLogins = new(StringComparer.Ordinal);
     private readonly object _stateGate = new();
-    private IJsonLineConnection? _connection;
+    private Connection? _connection;
     private QuotaSnapshot? _currentSnapshot;
+    private int _accountGeneration;
     private long _nextRequestId = -1;
     private bool _initialized;
     private bool _disposed;
@@ -42,6 +43,7 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
     }
 
     public event EventHandler<QuotaSnapshot>? QuotaUpdated;
+    public event Action<bool>? AccountChanged;
 
     public Task StartAsync(CancellationToken cancellationToken) =>
         EnsureConnectedAsync(cancellationToken);
@@ -50,6 +52,7 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+        var generation = Volatile.Read(ref _accountGeneration);
         var result = await SendRequestAsync(
                 "account/rateLimits/read",
                 parameters: null,
@@ -58,6 +61,7 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
         var snapshot = _parser.ParseReadResult(result, _timeProvider.GetUtcNow());
         lock (_stateGate)
         {
+            EnsureCurrentAccount(generation);
             _currentSnapshot = snapshot;
         }
 
@@ -69,27 +73,49 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+        var generation = Volatile.Read(ref _accountGeneration);
         var result = await SendRequestAsync(
                 "account/usage/read",
                 parameters: null,
                 cancellationToken)
             .ConfigureAwait(false);
-        return _usageParser.Parse(result);
+        var history = _usageParser.Parse(result);
+        EnsureCurrentAccount(generation);
+        return history;
     }
 
     public async Task<string> ReadAccountKeyAsync(
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        (await ReadIdentityAsync(cancellationToken).ConfigureAwait(false)).Key
+            ?? throw new InvalidDataException("Codex account is unavailable.");
+
+    Task<AccountIdentity> IAccountSessionSource.ReadIdentityAsync(CancellationToken token) =>
+        ReadIdentityAsync(token);
+
+    private async Task<AccountIdentity> ReadIdentityAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+        var generation = Volatile.Read(ref _accountGeneration);
         var result = await SendRequestAsync(
                 "account/read",
                 new { refreshToken = false },
                 cancellationToken)
             .ConfigureAwait(false);
         var identity = BuildAccountIdentity(result);
+        if (identity == "signed-out")
+        {
+            EnsureCurrentAccount(generation);
+            return new(null, null);
+        }
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(identity));
-        return Convert.ToHexString(hash)[..16];
+        var stamp = result.TryGetProperty("workspaceRouting", out var route) &&
+            route.ValueKind == JsonValueKind.Object &&
+            route.TryGetProperty("chatgptAccountId", out var id) &&
+            ProtocolJson.Text(id) is { Length: > 0 } value
+            ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..16] : null;
+        EnsureCurrentAccount(generation);
+        return new(Convert.ToHexString(hash)[..16], stamp);
     }
 
     public async Task<AccountLoginSession> StartChatGptLoginAsync(
@@ -97,6 +123,7 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+        var connection = CurrentConnection();
         var result = await SendRequestAsync(
                 "account/login/start",
                 new
@@ -106,7 +133,7 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
                     codexStreamlinedLogin = true,
                     useHostedLoginSuccessPage = true
                 },
-                cancellationToken)
+                cancellationToken, connection)
             .ConfigureAwait(false);
         var loginId = GetRequiredString(result, "loginId");
         var authUrl = GetRequiredString(result, "authUrl");
@@ -119,10 +146,13 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
 
         var completion = new TaskCompletionSource<AccountLoginResult>(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_pendingLogins.TryAdd(loginId, completion))
+        lock (_stateGate)
         {
-            throw new InvalidOperationException(
-                $"A Codex login with ID {loginId} is already pending.");
+            EnsureCurrentConnection(connection);
+            if (!_pendingLogins.TryAdd(loginId, completion))
+            {
+                throw new InvalidOperationException("已有同一登录请求正在处理。");
+            }
         }
 
         return new AccountLoginSession(loginId, authorizationUri, completion.Task);
@@ -154,13 +184,12 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed)
+        lock (_stateGate)
         {
-            return;
+            if (_disposed) return;
+            _disposed = true;
+            FailPending(new ObjectDisposedException(nameof(CodexAppServerClient)));
         }
-
-        _disposed = true;
-        FailPending(new ObjectDisposedException(nameof(CodexAppServerClient)));
         await _connectionGate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -184,20 +213,19 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
         await _connectionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_initialized)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (Volatile.Read(ref _initialized))
             {
                 return;
             }
 
             await ResetConnectionAsync().ConfigureAwait(false);
-            var connection = _connectionFactory();
-            connection.LineReceived += OnLineReceived;
-            connection.Closed += OnConnectionClosed;
-            _connection = connection;
+            var connection = new Connection(this, _connectionFactory());
+            lock (_stateGate) _connection = connection;
 
             try
             {
-                await connection.StartAsync(cancellationToken).ConfigureAwait(false);
+                await connection.Transport.StartAsync(cancellationToken).ConfigureAwait(false);
                 await SendRequestAsync(
                         "initialize",
                         new
@@ -206,14 +234,18 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
                             {
                                 name = "codex_quota_tray",
                                 title = "Codex Quota Tray",
-                                version = "1.0.0"
+                                version = typeof(CodexAppServerClient).Assembly.GetName().Version!.ToString(3)
                             }
                         },
-                        cancellationToken)
+                        cancellationToken, connection)
                     .ConfigureAwait(false);
-                await SendNotificationAsync("initialized", new { }, cancellationToken)
+                await SendNotificationAsync(connection, "initialized", new { }, cancellationToken)
                     .ConfigureAwait(false);
-                Volatile.Write(ref _initialized, true);
+                lock (_stateGate)
+                {
+                    EnsureCurrentConnection(connection);
+                    Volatile.Write(ref _initialized, true);
+                }
             }
             catch
             {
@@ -230,16 +262,20 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
     private async Task<JsonElement> SendRequestAsync(
         string method,
         object? parameters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Connection? expected = null)
     {
-        var connection = _connection ?? throw new IOException(
-            "Codex app-server is not connected.");
+        var connection = expected ?? CurrentConnection();
         var requestId = Interlocked.Increment(ref _nextRequestId);
         var completion = new TaskCompletionSource<JsonElement>(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_pending.TryAdd(requestId, completion))
+        lock (_stateGate)
         {
-            throw new InvalidOperationException($"Duplicate JSON-RPC request ID {requestId}.");
+            EnsureCurrentConnection(connection);
+            if (!_pending.TryAdd(requestId, completion))
+            {
+                throw new InvalidOperationException($"Duplicate JSON-RPC request ID {requestId}.");
+            }
         }
 
         try
@@ -247,7 +283,16 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
             var json = JsonSerializer.Serialize(
                 new { id = requestId, method, @params = parameters },
                 JsonOptions);
-            await connection.WriteLineAsync(json, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await connection.Transport.WriteLineAsync(json, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is IOException or ObjectDisposedException)
+            {
+                _pending.TryRemove(requestId, out _);
+                OnConnectionClosed(connection);
+                throw;
+            }
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_requestTimeout);
@@ -268,94 +313,132 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
     }
 
     private async Task SendNotificationAsync(
+        Connection connection,
         string method,
         object parameters,
         CancellationToken cancellationToken)
     {
-        var connection = _connection ?? throw new IOException(
-            "Codex app-server is not connected.");
+        lock (_stateGate) EnsureCurrentConnection(connection);
         var json = JsonSerializer.Serialize(new { method, @params = parameters }, JsonOptions);
-        await connection.WriteLineAsync(json, cancellationToken).ConfigureAwait(false);
+        await connection.Transport.WriteLineAsync(json, cancellationToken).ConfigureAwait(false);
     }
 
-    private void OnLineReceived(object? sender, string line)
+    private void OnLineReceived(Connection connection, string line)
     {
         try
         {
             using var document = JsonDocument.Parse(line);
             var root = document.RootElement;
-            if (root.TryGetProperty("id", out var idElement) &&
-                idElement.TryGetInt64(out var requestId) &&
-                _pending.TryRemove(requestId, out var completion))
-            {
-                if (root.TryGetProperty("error", out var error))
-                {
-                    completion.TrySetException(new InvalidOperationException(
-                        $"Codex app-server returned an error: {error.GetRawText()}"));
-                }
-                else if (root.TryGetProperty("result", out var result))
-                {
-                    completion.TrySetResult(result.Clone());
-                }
-                else
-                {
-                    completion.TrySetException(new InvalidDataException(
-                        "Codex app-server response contains neither result nor error."));
-                }
-
-                return;
-            }
-
-            if (!root.TryGetProperty("method", out var methodElement) ||
-                !root.TryGetProperty("params", out var parameters))
+            if (root.ValueKind != JsonValueKind.Object)
             {
                 return;
             }
 
-            var method = methodElement.GetString();
-            if (method == "account/login/completed")
-            {
-                CompleteLogin(parameters);
-                return;
-            }
-
-            if (method != "account/rateLimits/updated")
-            {
-                return;
-            }
-
+            bool? signedIn = null;
             QuotaSnapshot? updated = null;
             lock (_stateGate)
             {
-                if (_currentSnapshot is not null)
+                if (!IsCurrentConnection(connection)) return;
+                if (root.TryGetProperty("id", out var idElement))
                 {
-                    updated = _parser.MergeUpdate(
-                        _currentSnapshot,
-                        parameters,
-                        _timeProvider.GetUtcNow());
-                    _currentSnapshot = updated;
+                    CompleteRequest(root, idElement);
+                    return;
+                }
+                if (!root.TryGetProperty("method", out var methodElement) ||
+                    !root.TryGetProperty("params", out var parameters) ||
+                    parameters.ValueKind != JsonValueKind.Object)
+                {
+                    return;
+                }
+                switch (ProtocolJson.Text(methodElement))
+                {
+                    case "account/updated" when parameters.TryGetProperty("authMode", out var mode) &&
+                        mode.ValueKind is JsonValueKind.String or JsonValueKind.Null:
+                        InvalidateAccount();
+                        signedIn = mode.ValueKind == JsonValueKind.String;
+                        break;
+                    case "account/login/completed":
+                        CompleteLogin(parameters);
+                        break;
+                    case "account/rateLimits/updated":
+                        updated = HandleQuotaUpdate(parameters);
+                        break;
                 }
             }
 
-            if (updated is not null)
-            {
-                QuotaUpdated?.Invoke(this, updated);
-            }
+            // Subscribers may synchronously start a new request.
+            if (signedIn.HasValue) AccountChanged?.Invoke(signedIn.Value);
+            if (updated is not null) QuotaUpdated?.Invoke(this, updated);
         }
         catch (JsonException)
         {
+            // Discard this frame without terminating the long-lived response reader.
         }
     }
 
-    private void OnConnectionClosed(object? sender, EventArgs eventArgs)
+    private void CompleteRequest(JsonElement root, JsonElement id)
     {
-        if (!ReferenceEquals(sender, _connection))
+        // Server requests also have IDs, in an independent namespace.
+        if (root.TryGetProperty("method", out _) || id.ValueKind != JsonValueKind.Number ||
+            !id.TryGetInt64(out var requestId) || !_pending.TryRemove(requestId, out var completion))
         {
             return;
         }
 
-        Volatile.Write(ref _initialized, false);
-        FailPending(new IOException("Codex app-server connection closed."));
+        if (root.TryGetProperty("error", out _))
+        {
+            completion.TrySetException(new InvalidOperationException(
+                "Codex 服务返回错误，请稍后重试。"));
+        }
+        else if (root.TryGetProperty("result", out var result))
+        {
+            completion.TrySetResult(result.Clone());
+        }
+        else
+        {
+            completion.TrySetException(new InvalidDataException(
+                "Codex app-server response contains neither result nor error."));
+        }
+    }
+
+    private QuotaSnapshot? HandleQuotaUpdate(JsonElement parameters)
+    {
+        if (_currentSnapshot is null) return null;
+        var updated = _parser.MergeUpdate(_currentSnapshot, parameters, _timeProvider.GetUtcNow());
+        if (ReferenceEquals(updated, _currentSnapshot)) return null;
+        _currentSnapshot = updated;
+        return updated;
+    }
+
+    private Connection CurrentConnection()
+    {
+        lock (_stateGate)
+        {
+            if (!_initialized || _connection is null)
+                throw new IOException("Codex app-server is not connected.");
+            return _connection;
+        }
+    }
+
+    private bool IsCurrentConnection(Connection connection) =>
+        !_disposed && !connection.Closed && ReferenceEquals(connection, _connection);
+
+    private void EnsureCurrentConnection(Connection connection)
+    {
+        if (!IsCurrentConnection(connection))
+            throw new IOException("Codex app-server connection closed.");
+    }
+
+    private void OnConnectionClosed(Connection connection)
+    {
+        lock (_stateGate)
+        {
+            if (!IsCurrentConnection(connection)) return;
+            connection.Closed = true;
+            Volatile.Write(ref _initialized, false);
+            InvalidateAccount();
+            FailPending(new IOException("Codex app-server connection closed."));
+        }
     }
 
     private void FailPending(Exception error)
@@ -379,18 +462,26 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
 
     private void CompleteLogin(JsonElement parameters)
     {
-        var loginId = parameters.TryGetProperty("loginId", out var loginIdElement) &&
-                      loginIdElement.ValueKind == JsonValueKind.String
-            ? loginIdElement.GetString()
-            : null;
+        if (!parameters.TryGetProperty("success", out var success) ||
+            success.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return;
+        }
+
+        var hasId = parameters.TryGetProperty("loginId", out var loginIdElement);
+        var loginId = ProtocolJson.Text(loginIdElement);
+        if (hasId && loginIdElement.ValueKind != JsonValueKind.Null && string.IsNullOrWhiteSpace(loginId))
+        {
+            return;
+        }
+
         TaskCompletionSource<AccountLoginResult>? completion = null;
         if (!string.IsNullOrEmpty(loginId))
         {
             _pendingLogins.TryRemove(loginId, out completion);
         }
-        else if (_pendingLogins.Count == 1)
+        else if (loginId is null && _pendingLogins.ToArray() is [var pending])
         {
-            var pending = _pendingLogins.First();
             _pendingLogins.TryRemove(pending.Key, out completion);
         }
 
@@ -399,13 +490,28 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
             return;
         }
 
-        var succeeded = parameters.TryGetProperty("success", out var successElement) &&
-                        successElement.ValueKind is JsonValueKind.True;
-        var error = parameters.TryGetProperty("error", out var errorElement) &&
-                    errorElement.ValueKind == JsonValueKind.String
-            ? errorElement.GetString()
-            : null;
+        var succeeded = success.GetBoolean();
+        if (succeeded)
+        {
+            InvalidateAccount();
+        }
+
+        var error = succeeded ? null : "登录未完成，请重试。";
         completion.TrySetResult(new AccountLoginResult(succeeded, error));
+    }
+
+    private void InvalidateAccount()
+    {
+        ++_accountGeneration;
+        _currentSnapshot = null;
+    }
+
+    private void EnsureCurrentAccount(int generation)
+    {
+        if (generation != Volatile.Read(ref _accountGeneration))
+        {
+            throw new InvalidDataException("Account changed during refresh.");
+        }
     }
 
     private static string GetRequiredString(JsonElement element, string propertyName)
@@ -444,16 +550,41 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
 
     private async Task ResetConnectionAsync()
     {
-        Volatile.Write(ref _initialized, false);
-        var connection = _connection;
-        _connection = null;
-        if (connection is null)
+        Connection? connection;
+        lock (_stateGate)
         {
-            return;
+            Volatile.Write(ref _initialized, false);
+            InvalidateAccount();
+            connection = _connection;
+            _connection = null;
+        }
+        if (connection is not null) await connection.DisposeAsync().ConfigureAwait(false);
+    }
+
+    // Each handshake owns its callbacks. A late close, read or write failure from an old
+    // transport cannot invalidate requests on its replacement, even if the factory reuses it.
+    private sealed class Connection : IAsyncDisposable
+    {
+        private readonly CodexAppServerClient _owner;
+        internal IJsonLineConnection Transport { get; }
+        internal bool Closed { get; set; }
+
+        internal Connection(CodexAppServerClient owner, IJsonLineConnection transport)
+        {
+            _owner = owner;
+            Transport = transport;
+            Transport.LineReceived += OnLine;
+            Transport.Closed += OnClosed;
         }
 
-        connection.LineReceived -= OnLineReceived;
-        connection.Closed -= OnConnectionClosed;
-        await connection.DisposeAsync().ConfigureAwait(false);
+        private void OnLine(object? sender, string line) => _owner.OnLineReceived(this, line);
+        private void OnClosed(object? sender, EventArgs args) => _owner.OnConnectionClosed(this);
+
+        public ValueTask DisposeAsync()
+        {
+            Transport.LineReceived -= OnLine;
+            Transport.Closed -= OnClosed;
+            return Transport.DisposeAsync();
+        }
     }
 }

@@ -9,6 +9,19 @@ public sealed class CodexCommandResolverTests : IDisposable
         $"codex-command-resolver-{Guid.NewGuid():N}");
 
     [Fact]
+    public void RegisteredDesktopIsUsedBeforeIdeButAfterExplicitCli()
+    {
+        var app = Directory.CreateDirectory(Path.Combine(_root, "desktop")).FullName;
+        var bundled = Path.Combine(app, "codex.exe");
+        File.WriteAllText(bundled, string.Empty);
+        var cli = Directory.CreateDirectory(Path.Combine(_root, "bin")).FullName;
+        File.WriteAllText(Path.Combine(cli, "codex.exe"), string.Empty);
+        Assert.Equal(bundled, CodexCommandResolver.ResolveCore("", _root, true, () => bundled).EntryPath);
+        var preferred = CodexCommandResolver.ResolveCore(cli, _root, true, () => throw new Exception("Should not probe"));
+        Assert.Equal(Path.Combine(cli, "codex.exe"), preferred.EntryPath);
+    }
+
+    [Fact]
     public void Resolve_PreservesPathOrderAndPrefersExeWithinDirectory()
     {
         var first = Directory.CreateDirectory(Path.Combine(_root, "first")).FullName;

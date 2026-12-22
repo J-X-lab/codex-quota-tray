@@ -34,6 +34,9 @@ internal sealed class HistoryChartControl : Control
     private bool _showLatestValue = true;
 
     private double? _summaryValue;
+    private RectangleF _graph;
+    private PointF[]? _coordinates;
+    private int _lastHit = -1;
 
     internal IReadOnlyList<HistoryChartPoint> Points => _points;
 
@@ -54,6 +57,8 @@ internal sealed class HistoryChartControl : Control
 
     internal void SetData(string title, string rangeLabel, IReadOnlyList<HistoryChartPoint> points, Color lineColor, bool percentageScale, Func<double, string> valueFormatter, Func<DateTimeOffset, string> timeFormatter, string emptyText = "暂无数据", bool showLatestValue = true, double? summaryValue = null)
     {
+        _coordinates = null;
+        _lastHit = -1;
         _title = title;
         _rangeLabel = rangeLabel;
         _points = points.OrderBy((HistoryChartPoint point) => point.Timestamp).ToArray();
@@ -121,7 +126,7 @@ internal sealed class HistoryChartControl : Control
         RectangleF graphBounds = GetGraphBounds();
         using Pen pen = new Pen(Color.FromArgb(150, _palette.ChartGrid), 1f);
         e.Graphics.DrawLine(pen, graphBounds.Left, graphBounds.Bottom, graphBounds.Right, graphBounds.Bottom);
-        PointF[] array = CalculateCoordinates(graphBounds);
+        var array = Coordinates(graphBounds);
         if (array.Length == 1)
         {
             using (SolidBrush brush4 = new SolidBrush(_lineColor))
@@ -144,34 +149,43 @@ internal sealed class HistoryChartControl : Control
         base.OnMouseMove(e);
         if (_points.Count == 0 || !GetGraphBounds().Contains(e.Location))
         {
+            _lastHit = -1;
             _toolTip.Hide(this);
             return;
         }
-        PointF[] array = CalculateCoordinates(GetGraphBounds());
-        int index = 0;
-        float num = float.MaxValue;
-        for (int i = 0; i < array.Length; i++)
+        var array = Coordinates(GetGraphBounds());
+        var index = 0;
+        var high = array.Length - 1;
+        while (index < high)
         {
-            float num2 = Math.Abs(array[i].X - (float)e.X);
-            if (num2 < num)
-            {
-                num = num2;
-                index = i;
-            }
+            var mid = (index + high) / 2;
+            if (array[mid].X < e.X) index = mid + 1;
+            else high = mid;
         }
-        HistoryChartPoint historyChartPoint = _points[index];
+        if (index > 0 && e.X - array[index - 1].X <= array[index].X - e.X) index--;
+        if (index == _lastHit) return;
+        _lastHit = index;
+        var historyChartPoint = _points[index];
         _toolTip.SetToolTip(this, _timeFormatter(historyChartPoint.Timestamp) + "\n" + _valueFormatter(historyChartPoint.Value));
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         _toolTip.Hide(this);
+        _lastHit = -1;
         base.OnMouseLeave(e);
     }
 
     private RectangleF GetGraphBounds()
     {
         return new RectangleF(9f, 26f, Math.Max(1f, (float)base.Width - 18f), Math.Max(1f, (float)base.Height - 35f));
+    }
+
+    private PointF[] Coordinates(RectangleF graph)
+    {
+        if (_coordinates is not null && _graph == graph) return _coordinates;
+        _graph = graph;
+        return _coordinates = CalculateCoordinates(graph);
     }
 
     private PointF[] CalculateCoordinates(RectangleF graph)

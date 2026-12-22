@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
 using CodexQuota.SystemIntegration;
@@ -5,8 +6,202 @@ using CodexQuota.UI;
 
 namespace CodexQuota.Tests.UI;
 
+[Collection("Desktop")]
 public sealed class BackgroundSettingsFormTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClearingPreviewOnlyRemovesTheStoredFileOnSaveAndPreservesDarkness(bool save)
+    {
+        RunInSta(() =>
+        {
+            var imagePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+            try
+            {
+                using (var scene = new Bitmap(32, 32))
+                {
+                    using var g = Graphics.FromImage(scene);
+                    g.Clear(Color.Coral);
+                    scene.Save(imagePath, System.Drawing.Imaging.ImageFormat.Png);
+                }
+                var store = new FakeStore { Value = 78, Cover = 45 };
+                var service = new BackgroundSettingsService(store, imagePath);
+                using var form = new BackgroundSettingsForm(service, ResolvedTheme.Light, dualWindow: true);
+                form.Show();
+                var slider = form.Controls.OfType<TrackBar>().Single(t => t.AccessibleName == "封面暗度");
+                Assert.Equal(45, slider.Value);
+                var preview = form.Controls.Cast<Control>().Single(c => c.AccessibleName == "封面预览");
+                using var view = new System.Drawing.Bitmap(preview.Width, preview.Height);
+                preview.DrawToBitmap(view, preview.ClientRectangle);
+                DashboardRenderTests.Save(view, "Cover-settings-dual");
+                slider.Value = 20;
+                Button Action(string text) => form.Controls.OfType<Button>().Single(b => b.Text == text);
+                var panel = Assert.IsType<BackgroundPreviewPanel>(preview);
+                Assert.Equal(32, panel.Image!.Width);
+                var custom = panel.Image;
+                form.ApplyTheme(ResolvedTheme.Dark);
+                Assert.Same(custom, panel.Image);
+                form.ApplyTheme(ResolvedTheme.Light);
+                Action("恢复默认").PerformClick();
+                Assert.Contains(form.Controls.OfType<Label>(), l => l.Text == "默认背景：晨光山景");
+                Assert.True(((Bitmap)panel.Image!).GetPixel(60, 60).GetBrightness() > .7);
+                Assert.True(slider.Enabled);
+                Assert.Equal(45, slider.Value);
+                var zoom = form.Controls.OfType<TrackBar>().Single(t => t.AccessibleName == "封面缩放");
+                Assert.True(zoom.Enabled);
+                Assert.False(Action("恢复居中").Enabled);
+                Assert.False(Action("恢复默认").Enabled);
+                zoom.Value = 180;
+                form.ApplyTheme(ResolvedTheme.Dark);
+                Assert.Equal(180, zoom.Value);
+                Assert.Equal(920, panel.Image!.Width);
+                Assert.False(Action("恢复默认").Enabled);
+                Assert.True(File.Exists(imagePath));
+                Action(save ? "保存" : "取消").PerformClick();
+                Assert.Equal(!save, File.Exists(imagePath));
+                var reopened = new BackgroundSettingsService(store, imagePath);
+                Assert.Equal(save ? 180 : 100, reopened.Placement.Zoom);
+                using var saved = reopened.LoadImage();
+                if (save) Assert.Null(saved);
+                else Assert.Equal(32, saved!.Width);
+                Assert.Equal(45, store.Cover);
+                Assert.Equal(78, store.Value);
+            }
+            finally
+            {
+                if (File.Exists(imagePath)) File.Delete(imagePath);
+            }
+        });
+    }
+
+    [Fact]
+    public void FollowingThemeInEditorPreservesUnsavedCropAndDarkness()
+    {
+        RunInSta(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+            var preferences = new FakeStore();
+            var service = new BackgroundSettingsService(preferences, path);
+            using var form = new BackgroundSettingsForm(service, ResolvedTheme.Light);
+            var sliders = form.Controls.OfType<TrackBar>().ToDictionary(t => t.AccessibleName!);
+            sliders["封面暗度"].Value = 51;
+            sliders["封面缩放"].Value = 167;
+            var panel = Assert.Single(form.Controls.OfType<BackgroundPreviewPanel>());
+            var crop = panel.Placement;
+            form.ApplyTheme(ResolvedTheme.Dark);
+            Assert.Equal(ResolvedTheme.Dark, panel.Theme);
+            Assert.Contains(form.Controls.OfType<Label>(), l => l.Text == "默认背景：落日山景");
+            Assert.True(Assert.IsType<Bitmap>(panel.Image).GetPixel(80, 40).GetBrightness() < .6);
+            form.ApplyTheme(ResolvedTheme.Light);
+            Assert.True(Assert.IsType<Bitmap>(panel.Image).GetPixel(80, 40).GetBrightness() > .7);
+            Assert.Equal(crop, panel.Placement);
+            Assert.Equal(51, panel.OverlayPercent);
+            Assert.False(service.HasImage);
+            Assert.Null(preferences.Placement);
+            Assert.Null(preferences.Cover);
+        });
+    }
+
+    [Fact]
+    public void DefaultEditsReopenWithoutAFileAndClassicStillHasNoBackground()
+    {
+        RunInSta(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+            var preferences = new FakeStore();
+            var service = new BackgroundSettingsService(preferences, path);
+            using var form = new BackgroundSettingsForm(service);
+            form.Show();
+            var sliders = form.Controls.OfType<TrackBar>().ToDictionary(t => t.AccessibleName!);
+            Assert.Equal(78, sliders["封面暗度"].Value);
+            sliders["封面缩放"].Value = 159;
+            sliders["封面暗度"].Value = 65;
+            form.Controls.OfType<Button>().Single(c => c.Text == "保存").PerformClick();
+            var reopened = new BackgroundSettingsService(preferences, path);
+            Assert.False(reopened.HasImage);
+            Assert.Equal(159, reopened.Placement.Zoom);
+            Assert.Equal(65, reopened.CoverDarkness);
+            using var classic = new BackgroundSettingsForm(reopened, classicLayout: true);
+            Assert.False(Assert.Single(classic.Controls.OfType<TrackBar>()).Enabled);
+            Assert.Null(Assert.Single(classic.Controls.OfType<BackgroundPreviewPanel>()).Image);
+        });
+    }
+
+    [Theory]
+    [InlineData(ResolvedTheme.Light, "晨光山景")]
+    [InlineData(ResolvedTheme.Dark, "落日山景")]
+    public void DashboardWithoutWallpaperUsesTheEditableDefaultWithoutWritingAnImage(ResolvedTheme theme, string name)
+    {
+        RunInSta(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+            using var form = new BackgroundSettingsForm(new BackgroundSettingsService(new FakeStore(), path), theme);
+            Assert.Equal(2, form.Controls.OfType<TrackBar>().Count());
+            Assert.All(form.Controls.OfType<TrackBar>(), t => Assert.True(t.Enabled));
+            Assert.Contains(form.Controls.OfType<Label>(), l => l.Text == $"默认背景：{name}");
+            Assert.False(form.Controls.OfType<Button>().Single(b => b.Text == "恢复居中").Enabled);
+            Assert.False(form.Controls.OfType<Button>().Single(c => c.Text == "恢复默认").Enabled);
+            var preview = form.Controls.Cast<Control>().Single(c => c.AccessibleName == "封面预览");
+            using var bitmap = new System.Drawing.Bitmap(preview.Width, preview.Height);
+            preview.DrawToBitmap(bitmap, preview.ClientRectangle);
+            Assert.NotEqual(bitmap.GetPixel(0, 0), bitmap.GetPixel(30, preview.Height / 2));
+            form.Show();
+            var panel = Assert.IsType<BackgroundPreviewPanel>(preview);
+            var skyline = Assert.IsType<Bitmap>(panel.Image);
+            Assert.Equal(theme == ResolvedTheme.Light, skyline.GetPixel(70, 50).GetBrightness() > .7);
+            var sample = bitmap.GetPixel(30, preview.Height / 2);
+            Assert.Equal(theme == ResolvedTheme.Light, sample.GetBrightness() > .65);
+            using var frame = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(frame, new Rectangle(Point.Empty, form.Size));
+            DashboardRenderTests.Save(frame, $"Default-Settings-{theme}");
+            form.Controls.OfType<Button>().Single(c => c.Text == "保存").PerformClick();
+            Assert.False(File.Exists(path));
+        });
+    }
+
+    [Fact]
+    public void DashboardShowsLiveCoverDarknessWithoutChangingStoredSettings()
+    {
+        RunInSta(() =>
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "CodexQuota.Tests", Guid.NewGuid().ToString("N"));
+            var imagePath = Path.Combine(folder, "background.png");
+            try
+            {
+                Directory.CreateDirectory(folder);
+                using (var scene = DashboardCoverTests.Landscape())
+                    scene.Save(imagePath, System.Drawing.Imaging.ImageFormat.Png);
+                var store = new FakeStore { Value = 78 };
+                var service = new BackgroundSettingsService(store, imagePath);
+                using var form = new BackgroundSettingsForm(service, ResolvedTheme.Dark);
+                var slider = form.Controls.OfType<TrackBar>().Single(t => t.AccessibleName == "封面暗度");
+                Assert.True(slider.Enabled);
+                var preview = form.Controls.Cast<Control>().Single(c => c.AccessibleName == "封面预览");
+                using var before = new System.Drawing.Bitmap(preview.Width, preview.Height);
+                preview.DrawToBitmap(before, preview.ClientRectangle);
+                slider.Value = 12;
+                Assert.Contains(form.Controls.OfType<Label>(), l => l.Text == "封面暗度 12%");
+                using var after = new System.Drawing.Bitmap(preview.Width, preview.Height);
+                preview.DrawToBitmap(after, preview.ClientRectangle);
+                Assert.NotEqual(before.GetPixel(18, preview.Height / 2), after.GetPixel(18, preview.Height / 2));
+                Assert.Equal(78, store.Value);
+                Assert.True(File.Exists(imagePath));
+                DashboardRenderTests.Save(after, "Cover-settings");
+                Assert.Null(store.Cover);
+                form.Show();
+                form.Controls.OfType<Button>().Single(c => c.Text == "保存").PerformClick();
+                Assert.Equal(12, store.Cover);
+                Assert.Equal(78, store.Value);
+            }
+            finally
+            {
+                if (File.Exists(imagePath)) File.Delete(imagePath);
+                if (Directory.Exists(folder)) Directory.Delete(folder);
+            }
+        });
+    }
+
     [Fact]
     public void Constructor_ConfiguresFullRangeOverlaySliderFromSavedValue()
     {
@@ -21,7 +216,7 @@ public sealed class BackgroundSettingsFormTests
                 var service = new BackgroundSettingsService(
                     new FakeStore { Value = 63 },
                     Path.Combine(directory, "background.png"));
-                using var form = new BackgroundSettingsForm(service);
+                using var form = new BackgroundSettingsForm(service, classicLayout: true);
 
                 var slider = Assert.Single(form.Controls.OfType<TrackBar>());
                 Assert.Equal(0, slider.Minimum);
@@ -68,6 +263,13 @@ public sealed class BackgroundSettingsFormTests
     {
         public int? Value { get; set; }
 
+        public int? Cover { get; set; }
+        public string? Placement { get; set; }
+        public string? ReadCoverPlacement() => Placement;
+        public void WriteCoverPlacement(string value) => Placement = value;
+
+        public int? ReadCoverDarkness() => Cover;
+        public void WriteCoverDarkness(int value) => Cover = value;
         public int? ReadOverlayPercent() => Value;
 
         public void WriteOverlayPercent(int value) => Value = value;

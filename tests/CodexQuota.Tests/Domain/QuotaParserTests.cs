@@ -8,6 +8,88 @@ public sealed class QuotaParserTests
     private static readonly DateTimeOffset ObservedAt =
         DateTimeOffset.Parse("2026-07-13T12:00:00+08:00");
 
+    [Theory]
+    [InlineData("""{"rateLimits":{"limitId":"codex_bengalfox","primary":{"usedPercent":99}}}""")]
+    [InlineData("""{"rateLimits":{"limitId":"spark","primary":{"usedPercent":99}}}""")]
+    [InlineData("""{"rateLimitsByLimitId":{"codex":{"limitId":"other","primary":{"usedPercent":99}}}}""")]
+    [InlineData("""{"rateLimits":{"limitId":true,"primary":{"usedPercent":99}}}""")]
+    [InlineData("[]")]
+    public void NonCodexDataCannotReplaceMainQuota(string json)
+    {
+        using var data = JsonDocument.Parse(json);
+        var parser = new QuotaParser();
+        var previous = new QuotaSnapshot(10, 90, 300, null, ObservedAt);
+        Assert.Throws<InvalidDataException>(() => parser.ParseReadResult(data.RootElement, ObservedAt));
+        Assert.Same(previous, parser.MergeUpdate(previous, data.RootElement, ObservedAt.AddMinutes(1)));
+    }
+
+    [Fact]
+    public void MergeUpdate_PrefersCodexMapToLegacyBucket()
+    {
+        using var data = JsonDocument.Parse("""
+        {
+          "rateLimits":{"limitId":"spark","primary":{"usedPercent":99}},
+          "rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":18}}}
+        }
+        """);
+        var previous = new QuotaSnapshot(10, 90, 300, null, ObservedAt);
+        var updated = new QuotaParser().MergeUpdate(previous, data.RootElement, ObservedAt.AddMinutes(1));
+        Assert.Equal(18, updated.UsedPercent);
+    }
+
+    [Theory]
+    [InlineData("""{"rateLimits":{"primary":{"usedPercent":null}}}""")]
+    [InlineData("""{"rateLimits":{"primary":{"usedPercent":"not a number"}}}""")]
+    [InlineData("""{"rateLimits":{"primary":{"resetsAt":9223372036854775807}}}""")]
+    [InlineData("""{"rateLimits":{"primary":{"windowDurationMins":-1}}}""")]
+    [InlineData("""{"rateLimits":{"primary":{"usedPercent":10}}}""")]
+    [InlineData("""{"rateLimits":{"primary":{}}}""")]
+    [InlineData("""{"rateLimits":{"primary":null}}""")]
+    public void MergeUpdate_NoOpRetainsInstanceAndObservationTime(string json)
+    {
+        using var data = JsonDocument.Parse(json);
+        var previous = new QuotaSnapshot(10, 90, 300, ObservedAt.AddHours(3), ObservedAt);
+        var updated = new QuotaParser().MergeUpdate(previous, data.RootElement, ObservedAt.AddMinutes(1));
+        Assert.Same(previous, updated);
+    }
+
+    [Fact]
+    public void ParseReadResult_BadOptionalFieldsDoNotDiscardQuota()
+    {
+        using var data = JsonDocument.Parse("""
+        {
+          "rateLimits":{
+            "primary":{"usedPercent":24,"windowDurationMins":-1,"resetsAt":9223372036854775807},
+            "secondary":{"usedPercent":"broken"}
+          }
+        }
+        """);
+        var snapshot = new QuotaParser().ParseReadResult(data.RootElement, ObservedAt);
+        Assert.Equal(76, snapshot.RemainingPercent);
+        Assert.Null(snapshot.WindowDurationMinutes);
+        Assert.Null(snapshot.ResetsAt);
+        Assert.Null(snapshot.SecondaryWindow);
+    }
+
+    [Fact]
+    public void SparseNotificationCanAddSecondaryAndClearOptionalPrimaryFields()
+    {
+        var previous = new QuotaSnapshot(10, 90, 300, ObservedAt.AddHours(3), ObservedAt);
+        using var add = JsonDocument.Parse("""
+        {"rateLimits":{
+          "primary":{"windowDurationMins":null,"resetsAt":null},
+          "secondary":{"windowDurationMins":10080,"usedPercent":12}
+        }}
+        """);
+        var parser = new QuotaParser();
+        var updated = parser.MergeUpdate(previous, add.RootElement, ObservedAt.AddMinutes(1));
+        Assert.Null(updated.ResetsAt);
+        Assert.Null(updated.WindowDurationMinutes);
+        Assert.Equal(new QuotaWindowSnapshot(12, 88, 10080, null), updated.SecondaryWindow);
+        using var invalid = JsonDocument.Parse("""{"rateLimits":{"secondary":{"usedPercent":"x"}}}""");
+        Assert.Same(previous, parser.MergeUpdate(previous, invalid.RootElement, ObservedAt.AddMinutes(1)));
+    }
+
     [Fact]
     public void ParseReadResult_SelectsCodexBucketAndCalculatesRemaining()
     {

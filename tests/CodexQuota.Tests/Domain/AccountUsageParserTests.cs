@@ -6,6 +6,40 @@ namespace CodexQuota.Tests.Domain;
 public sealed class AccountUsageParserTests
 {
     [Fact]
+    public void Parse_ToleratesNullSummaryNumbersAndUsesLastValidBucketPerDate()
+    {
+        using var data = JsonDocument.Parse("""
+        {
+          "summary": {
+            "lifetimeTokens": null, "peakDailyTokens": "?", "currentStreakDays": -1,
+            "longestStreakDays": 0, "longestRunningTurnSec": 999999999999999999999
+          },
+          "dailyUsageBuckets":[
+            false, null, [], {}, {"startDate":"broken","tokens":42},
+            {"startDate":"\ud800","tokens":42},
+            {"startDate":"2026-07-12","tokens":23},
+            {"startDate":"2026-07-13","tokens":-1},
+            {"startDate":"2026-07-12","tokens":54},
+            {"startDate":"2026-07-12","tokens":null},
+            {"startDate":"2026-07-12","tokens":"invalid"}
+          ]
+        }
+        """);
+        var history = new AccountUsageParser().Parse(data.RootElement);
+        Assert.Equal(new AccountUsageSummary(null, null, null, 0, null), history.Summary);
+        Assert.Equal([54L, 0L], history.DailyUsage.Select(bucket => bucket.Tokens));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""{"summary":[]}""")]
+    public void Parse_InvalidEnvelopeRaisesDataError(string json)
+    {
+        using var data = JsonDocument.Parse(json);
+        Assert.Throws<InvalidDataException>(() => new AccountUsageParser().Parse(data.RootElement));
+    }
+
+    [Fact]
     public void Parse_ReadsDailyBucketsAndSummary()
     {
         using var document = JsonDocument.Parse("""

@@ -7,6 +7,7 @@ using CodexQuota.UI;
 
 namespace CodexQuota.Tests.UI;
 
+[Collection("Desktop")]
 public sealed class DetailsFormTests
 {
     private static readonly QuotaSnapshot Snapshot = new(
@@ -17,7 +18,59 @@ public sealed class DetailsFormTests
         ObservedAt: DateTimeOffset.Parse("2026-07-13T05:30:00Z"));
 
     [Fact]
-    public void UpdateView_ExpandsCardForEstimatedExpiry()
+    public void ClassicKeyboardRefreshUsesTheSameEnabledStateAsTheButton()
+    {
+        RunInSta(() =>
+        {
+            using var form = new DetailsForm(_ => true);
+            var count = 0;
+            form.RefreshRequested += (_, _) => count++;
+            var key = typeof(DetailsForm).GetMethod("ProcessCmdKey",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            bool Press(Keys keys) => (bool)key.Invoke(form, [new Message(), keys])!;
+            Assert.True(Press(Keys.F5));
+            Assert.True(Press(Keys.Control | Keys.R));
+            Assert.Equal(2, count);
+            form.SetRefreshing(true);
+            Assert.True(Press(Keys.F5));
+            Assert.Equal(2, count);
+        });
+    }
+
+    [Fact]
+    public void RepeatedHoverAtSameClassicPointDoesNotReformatTooltip()
+    {
+        RunInSta(() =>
+        {
+            using var chart = new HistoryChartControl { Size = new(200, 90) };
+            var calls = 0;
+            chart.SetData("Title", "", [new(Snapshot.ObservedAt, 35), new(Snapshot.ObservedAt.AddHours(1), 50)],
+                Color.Blue, true, x => { calls++; return x.ToString(); }, t => t.ToString("t"));
+            var move = typeof(HistoryChartControl).GetMethod("OnMouseMove",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            foreach (var x in new[] { 10, 11, 15, 187, 181 })
+                move.Invoke(chart, [new MouseEventArgs(MouseButtons.None, 0, x, 40, 0)]);
+            Assert.Equal(2, calls);
+        });
+    }
+
+    [Fact]
+    public void ClassicDailySeriesUsesLatestCalendarDateEvenWhenImportedOutOfOrder()
+    {
+        RunInSta(() =>
+        {
+            using var form = new DetailsForm();
+            var end = new DateOnly(2026, 12, 21);
+            var report = new AccountUsageHistory([new(end, 77), new(end.AddDays(-3), 10)], new(87, 77, 1, 1, 1));
+            form.UpdateHistoryCharts(report, UsageHistoryRange.Days7, [], QuotaHistoryRange.Hours24, TimeZoneInfo.Utc);
+            var series = form.Controls.OfType<HistoryChartControl>().Single(x => x.ChartTitle == "Token 日用量");
+            Assert.Equal(77, series.Points[^1].Value);
+            Assert.Equal(10, series.Points[^4].Value);
+        });
+    }
+
+    [Fact]
+    public void UpdateView_RemovesSubscriptionRowAndKeepsResetVisible()
     {
         RunInSta(() =>
         {
@@ -25,38 +78,33 @@ public sealed class DetailsFormTests
             var viewModel = DetailsViewModel.Create(
                 Snapshot,
                 ManualRefreshStatus.None,
-                TimeZoneInfo.Utc,
-                new DateOnly(2026, 8, 13));
+                TimeZoneInfo.Utc);
 
             form.UpdateView(viewModel, QuotaVisualState.FromRemaining(90));
 
-            Assert.Equal(276, form.ClientSize.Height);
-            Assert.Contains(
-                form.Controls.OfType<Label>(),
-                label => label.Text == "预计到期");
-            Assert.Contains(
-                form.Controls.OfType<Label>(),
-                label => label.Text == "2026-08-13");
+            Assert.DoesNotContain(Descendants(form).OfType<Label>(), label => label.Text == "预计到期");
+            Assert.Contains(form.Controls.OfType<Label>(), label => label.Text == "2026-07-20 01:05");
+            Assert.Equal(242, form.ClientSize.Height);
             var footer = Assert.Single(
                 form.Controls.OfType<Label>(),
                 label => label.Text.StartsWith("最后更新"));
-            Assert.Equal(248, footer.Top);
+            Assert.Equal(214, footer.Top);
         });
     }
 
     [Fact]
-    public void UpdateView_RestoresCompactCardWhenEstimatedExpiryIsCleared()
+    public void UpdateView_PreservesCompactFooterAfterSync()
     {
         RunInSta(() =>
         {
             using var form = new DetailsForm();
             form.UpdateView(
                 DetailsViewModel.Create(
-                    Snapshot,
-                    ManualRefreshStatus.None,
-                    TimeZoneInfo.Utc,
-                    new DateOnly(2026, 8, 13)),
-                QuotaVisualState.FromRemaining(90));
+                    null,
+                    ManualRefreshStatus.Refreshing,
+                    TimeZoneInfo.Utc),
+                QuotaVisualState.FromRemaining(null));
+            Assert.Equal(242, form.ClientSize.Height);
 
             form.UpdateView(
                 DetailsViewModel.Create(
@@ -122,7 +170,7 @@ public sealed class DetailsFormTests
     }
 
     [Fact]
-    public void UpdateView_PlusStacksWeeklySummaryBeforeExpiryAndCharts()
+    public void UpdateView_PlusStacksWeeklySummaryImmediatelyBeforeCharts()
     {
         RunInSta(() =>
         {
@@ -142,8 +190,7 @@ public sealed class DetailsFormTests
                 DetailsViewModel.Create(
                     plusSnapshot,
                     ManualRefreshStatus.None,
-                    TimeZoneInfo.Utc,
-                    new DateOnly(2026, 8, 13)),
+                    TimeZoneInfo.Utc),
                 QuotaVisualState.FromRemaining(90));
 
             var summary = Assert.Single(
@@ -157,9 +204,9 @@ public sealed class DetailsFormTests
                 label => label.Text.StartsWith("最后更新"));
 
             Assert.Equal(214, summary.Top);
-            Assert.Equal([336, 424], charts.Select(chart => chart.Top));
-            Assert.Equal(512, footer.Top);
-            Assert.Equal(540, form.ClientSize.Height);
+            Assert.Equal([302, 390], charts.Select(chart => chart.Top));
+            Assert.Equal(478, footer.Top);
+            Assert.Equal(506, form.ClientSize.Height);
         });
     }
 
@@ -238,7 +285,7 @@ public sealed class DetailsFormTests
     }
 
     [Fact]
-    public void UpdateView_MovesRefreshGlyphWithExpandedAndCompactFooter()
+    public void UpdateView_MovesRefreshGlyphWithChartVisibility()
     {
         RunInSta(() =>
         {
@@ -246,15 +293,10 @@ public sealed class DetailsFormTests
             var refreshButton = Assert.Single(
                 form.Controls.OfType<DetailsForm.RefreshButton>());
 
-            form.UpdateView(
-                DetailsViewModel.Create(
-                    Snapshot,
-                    ManualRefreshStatus.None,
-                    TimeZoneInfo.Utc,
-                    new DateOnly(2026, 8, 13)),
-                QuotaVisualState.FromRemaining(90));
+            form.ConfigureCharts(showUsageHistory: true, showQuotaHistory: false);
+            Assert.Equal(302, refreshButton.Top);
 
-            Assert.Equal(248, refreshButton.Top);
+            form.ConfigureCharts(showUsageHistory: false, showQuotaHistory: false);
 
             form.UpdateView(
                 DetailsViewModel.Create(
@@ -292,7 +334,7 @@ public sealed class DetailsFormTests
     }
 
     [Fact]
-    public void UpdateView_KeepsChartsBetweenExpiryAndFooter()
+    public void UpdateView_KeepsChartsBetweenResetAndFooter()
     {
         RunInSta(() =>
         {
@@ -303,20 +345,19 @@ public sealed class DetailsFormTests
                 DetailsViewModel.Create(
                     Snapshot,
                     ManualRefreshStatus.None,
-                    TimeZoneInfo.Utc,
-                    new DateOnly(2026, 8, 13)),
+                    TimeZoneInfo.Utc),
                 QuotaVisualState.FromRemaining(90));
 
             var charts = form.Controls
                 .OfType<HistoryChartControl>()
                 .OrderBy(control => control.Top)
                 .ToArray();
-            Assert.Equal([248, 336], charts.Select(chart => chart.Top));
+            Assert.Equal([214, 302], charts.Select(chart => chart.Top));
             var footer = Assert.Single(
                 form.Controls.OfType<Label>(),
                 label => label.Text.StartsWith("最后更新"));
-            Assert.Equal(424, footer.Top);
-            Assert.Equal(452, form.ClientSize.Height);
+            Assert.Equal(390, footer.Top);
+            Assert.Equal(418, form.ClientSize.Height);
         });
     }
 
@@ -673,10 +714,10 @@ public sealed class DetailsFormTests
             var secondaryLabels = controls
                 .OfType<Label>()
                 .Where(label => label.Text is "已使用" or "额度窗口" or "下次重置"
-                    or "预计到期" or "等待首次同步")
+                    or "等待首次同步")
                 .ToArray();
 
-            Assert.Equal(5, secondaryLabels.Length);
+            Assert.Equal(4, secondaryLabels.Length);
             Assert.All(
                 secondaryLabels,
                 label =>

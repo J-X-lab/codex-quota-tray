@@ -5,6 +5,18 @@ namespace CodexQuota.Tests.SystemIntegration;
 public sealed class AppSettingsServiceTests
 {
     [Fact]
+    public void DashboardIsDefaultAndClassicLayoutSurvivesRestart()
+    {
+        var store = new FakeStore();
+        var settings = new AppSettingsService(store);
+        Assert.False(settings.ClassicLayout);
+        settings.SetClassicLayout(true);
+        Assert.True(new AppSettingsService(store).ClassicLayout);
+        settings.SetClassicLayout(false);
+        Assert.False(new AppSettingsService(store).ClassicLayout);
+    }
+
+    [Fact]
     public void Constructor_UsesRecommendedDefaults()
     {
         var service = new AppSettingsService(new FakeStore());

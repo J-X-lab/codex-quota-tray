@@ -1,4 +1,3 @@
-using System.Globalization;
 using CodexQuota.Domain;
 
 namespace CodexQuota.UI;
@@ -34,7 +33,6 @@ public sealed record DetailsViewModel(
     string UsedText,
     string WindowText,
     string ResetText,
-    string? EstimatedExpiryText,
     string FooterText,
     FooterTone FooterTone,
     string TooltipText,
@@ -45,7 +43,7 @@ public sealed record DetailsViewModel(
         QuotaSnapshot? snapshot,
         ManualRefreshStatus refreshStatus,
         TimeZoneInfo timeZone,
-        DateOnly? estimatedExpiryDate = null)
+        TimeSpan? refreshInterval = null)
     {
         DateTimeOffset? observedTime = snapshot is null
             ? null
@@ -55,10 +53,12 @@ public sealed record DetailsViewModel(
             ManualRefreshStatus.Refreshing => ("正在刷新…", FooterTone.Neutral),
             ManualRefreshStatus.Success =>
                 ($"刷新成功 · {observedTime:HH:mm}", FooterTone.Success),
+            ManualRefreshStatus.Failure when snapshot is null =>
+                ("刷新失败，请检查 Codex 登录", FooterTone.Failure),
             ManualRefreshStatus.Failure =>
                 ("刷新失败，已保留上次数据", FooterTone.Failure),
             _ when observedTime is not null =>
-                ($"最后更新 {observedTime:HH:mm} · 每分钟自动刷新", FooterTone.Neutral),
+                ($"最后更新 {observedTime:HH:mm} · {IntervalText(refreshInterval)}自动刷新", FooterTone.Neutral),
             _ => ("等待首次同步", FooterTone.Neutral)
         };
         var resetText = FormatReset(snapshot?.ResetsAt, timeZone);
@@ -83,15 +83,19 @@ public sealed record DetailsViewModel(
             UsedText: snapshot is null ? "--" : $"{snapshot.UsedPercent}%",
             WindowText: FormatWindow(snapshot?.WindowDurationMinutes),
             ResetText: resetText,
-            EstimatedExpiryText: estimatedExpiryDate?.ToString(
-                "yyyy-MM-dd",
-                CultureInfo.InvariantCulture),
             FooterText: footer.Item1,
             FooterTone: footer.Item2,
             TooltipText: tooltipText,
             PrimaryWindowName: primaryWindowName,
             SecondaryWindow: secondaryWindow);
     }
+
+    internal static string IntervalText(TimeSpan? interval) => interval?.TotalSeconds switch
+    {
+        null or 60 => "每分钟",
+        < 60 => $"每 {interval.Value.TotalSeconds:0} 秒",
+        _ => $"每 {interval.Value.TotalMinutes:0} 分钟"
+    };
 
     private static QuotaWindowViewModel? CreateSecondaryWindow(
         QuotaWindowSnapshot? window,

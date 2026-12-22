@@ -1,0 +1,277 @@
+using System.Diagnostics;
+using CodexQuota.Analytics;
+using CodexQuota.SystemIntegration;
+
+namespace CodexQuota.UI.Dashboard;
+
+internal sealed partial class DashboardForm : Form
+{
+    private readonly Func<LocalUsageRange, CancellationToken, Task<LocalUsageReport>> _read;
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
+    private readonly System.Windows.Forms.Timer _clock = new() { Interval = 30_000 };
+    private readonly Stopwatch _motion = new();
+    private readonly ToolTip _tips = new() { InitialDelay = 480, ReshowDelay = 100, ShowAlways = true };
+    private Bitmap? _layer;
+    private Image? _wallpaper;
+    private Bitmap? _defaultCover;
+    private int _overlay;
+    private CoverPlacement _placement = CoverPlacement.Center;
+    private ResolvedTheme _theme;
+    private Rectangle _work;
+    private PopupFit _fit;
+    private bool _nativeCorners;
+    private bool _opening;
+    private bool _moving;
+    private DashAction? _hover;
+    private CancellationTokenSource? _reading;
+    private long _deviceGeneration;
+    private long _lastDeviceRefresh;
+    private Bitmap? _outgoing;
+    private readonly Stopwatch _blend = new();
+    private bool _animate;
+
+    internal DashboardState State { get; private set; } = DashboardState.Initial;
+    internal DashboardLayout LayoutMap { get; private set; }
+    internal ChartProbe? Probe { get; private set; }
+    internal DashAction? FocusAction { get; private set; }
+    internal int RasterCount { get; private set; }
+    internal event Action<DashAction>? Command;
+    internal event Action? ClockTick;
+
+    internal DashboardForm(Func<LocalUsageRange, CancellationToken, Task<LocalUsageReport>>? reader = null)
+    {
+        _read = reader ?? new LocalUsageService().ReadAsync;
+        LayoutMap = DashboardLayout.Build(State);
+        AutoScaleMode = AutoScaleMode.None;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = true;
+        Text = "Codex 额度";
+        AccessibleName = Text;
+        KeyPreview = true;
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque | ControlStyles.UserPaint, true);
+        _timer.Tick += (_, _) => TickAnimation();
+        _clock.Tick += (_, _) => TickClock();
+        Deactivate += (_, _) => DismissIfUnpinned();
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ClassStyle |= 0x20000;
+            return cp;
+        }
+    }
+
+    internal void Open(Rectangle work, bool animate = true)
+    {
+        _work = work;
+        _animate = animate && SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast;
+        var first = !Visible;
+        if (first)
+        {
+            Location = new Point(work.Right - Width - 12, work.Bottom - Height - 12);
+            _ = Handle;
+        }
+        Fit();
+        if (first)
+        {
+            _opening = _animate;
+            if (_opening)
+            {
+                _motion.Restart();
+                Opacity = 0;
+                Top = _fit.Bounds.Y + DetailsPopupAnimation.StartOffsetY;
+            }
+            Show();
+            if (!Visible) return;
+            _clock.Start();
+            if (State.Page == DashPage.Device) LoadDevice(State.LocalRange);
+            ScheduleAnimation();
+        }
+        Activate();
+    }
+
+    internal void Update(Func<DashboardState, DashboardState> update)
+    {
+        if (IsDisposed || Disposing) return;
+        var next = update(State);
+        if (next == State) return;
+        var changedPage = State.Page != next.Page;
+        if (changedPage)
+        {
+            CancelDevice();
+            FocusAction = null;
+            _hover = null;
+            Cursor = Cursors.Default;
+            _tips.SetToolTip(this, null);
+        }
+        var nextLayout = DashboardLayout.Build(next);
+        var changedAccount = State.Snapshot?.AccountStamp != next.Snapshot?.AccountStamp ||
+            State.Snapshot != null && next.Snapshot == null;
+        if (changedPage || changedAccount || nextLayout.Height != LayoutMap.Height) EndTransition();
+        Probe = changedPage || changedAccount ? null : RemapProbe(next, nextLayout);
+        if (FocusAction is { } key && !nextLayout.Has(key)) FocusAction = null;
+        var blend = changedPage && !changedAccount && Visible && _animate && !_opening && _layer != null &&
+            nextLayout.Height == LayoutMap.Height;
+        State = next;
+        LayoutMap = nextLayout;
+        UpdateDescription();
+        if (blend)
+        {
+            _outgoing?.Dispose();
+            _outgoing = _layer;
+            _layer = null;
+            _blend.Restart();
+        }
+        Dirty();
+        if (Visible) Fit();
+        ScheduleAnimation();
+    }
+
+    internal void ApplyTheme(ResolvedTheme theme)
+    {
+        if (_theme == theme) return;
+        EndTransition();
+        _theme = theme;
+        _defaultCover?.Dispose();
+        _defaultCover = null;
+        Dirty();
+    }
+
+    internal void ApplyBackground(Image? wallpaper, int overlay, CoverPlacement placement)
+    {
+        var next = wallpaper == null ? null : new Bitmap(wallpaper);
+        EndTransition();
+        _wallpaper?.Dispose();
+        _wallpaper = next;
+        _defaultCover?.Dispose();
+        _defaultCover = null;
+        _overlay = overlay;
+        _placement = placement;
+        Dirty();
+    }
+
+    internal void DismissIfUnpinned()
+    {
+        if (!State.Pinned) Hide();
+    }
+
+    private void Fit()
+    {
+        if (_moving || _work.IsEmpty) return;
+        _moving = true;
+        try
+        {
+            var fit = PopupFit.For(_work, DeviceDpi, LayoutMap.Height);
+            if (_fit.Scale != fit.Scale) { EndTransition(); Dirty(); }
+            _fit = fit;
+            if (Size != fit.Bounds.Size || (!_opening && Location != fit.Bounds.Location))
+            {
+                Bounds = fit.Bounds;
+                ShapeWindow();
+            }
+        }
+        finally { _moving = false; }
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (_moving) return;
+        _work = Screen.FromRectangle(e.SuggestedRectangle).WorkingArea;
+        Fit();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        _nativeCorners = DetailsCardChrome.TryEnableDwmRoundedCorners(Handle);
+        ShapeWindow();
+    }
+
+    private void ShapeWindow()
+    {
+        if (!IsHandleCreated || ClientSize.IsEmpty) return;
+        var previous = Region;
+        Region = _nativeCorners ? null : DetailsCardChrome.CreateFallbackRegion(ClientRectangle, DeviceDpi);
+        previous?.Dispose();
+    }
+
+    private void Dirty()
+    {
+        _layer?.Dispose();
+        _layer = null;
+        if (Visible) Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (_fit.Scale <= 0) return;
+        if (_layer == null)
+        {
+            // Only decode the current theme's built-in image on first paint, never on hover or refresh.
+            var background = _wallpaper ?? (_defaultCover ??= BackgroundSettingsService.LoadDefaultCover(_theme == ResolvedTheme.Light));
+            _layer = DashboardRenderer.Render(State, LayoutMap, _theme, _fit.Scale, background, _overlay, _placement,
+                usingDefault: _wallpaper == null);
+            RasterCount++;
+        }
+        e.Graphics.DrawImageUnscaled(_layer, 0, 0);
+        if (_outgoing != null) DrawTransition(e.Graphics);
+        using var d = new DashCanvas(e.Graphics, DashboardColors.For(_theme), _fit.Scale);
+        DashboardRenderer.Overlay(d, LayoutMap, State, _hover, FocusAction, Probe,
+            _animate && State.Refreshing ? Environment.TickCount64 % 960 * .375f : 0);
+        if (!_nativeCorners)
+            d.Round(new(.5f, .5f, DashboardLayout.Width - 1, LayoutMap.Height - 1), 16, Color.Transparent, d.C.Line);
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        if (!Visible)
+        {
+            _clock.Stop();
+            _timer.Stop();
+            _opening = false;
+            _motion.Reset();
+            EndTransition();
+            CancelDevice();
+            Probe = null;
+            FocusAction = null;
+            _hover = null;
+            _tips.Hide(this);
+            Opacity = 1;
+            if (State.Pinned) Update(s => s with { Pinned = false });
+        }
+        base.OnVisibleChanged(e);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+        }
+        base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !IsDisposed)
+        {
+            CancelDevice();
+            _layer?.Dispose();
+            _outgoing?.Dispose();
+            _wallpaper?.Dispose();
+            _defaultCover?.Dispose();
+            _clock.Dispose();
+            _timer.Dispose();
+            _tips.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

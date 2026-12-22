@@ -81,40 +81,34 @@ public sealed class ProcessJsonLineConnection(CodexCommand command) : IJsonLineC
         }
 
         _disposed = true;
-        _lifetime.Cancel();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         var process = _process;
-        if (process is not null)
+        try
         {
+            if (process is null) return;
             process.Exited -= OnProcessExited;
+            await _writeGate.WaitAsync(timeout.Token).ConfigureAwait(false);
             try
             {
+                // EOF requests a graceful stdio shutdown; let the reader drain final messages.
                 process.StandardInput.Close();
-                if (!process.HasExited)
-                {
-                    process.Kill(entireProcessTree: true);
-                }
             }
-            catch (InvalidOperationException)
-            {
-            }
-
-            var tasks = new[] { _stdoutTask, _stderrTask }
-                .Where(task => task is not null)
-                .Cast<Task>()
-                .ToArray();
-            try
-            {
-                await Task.WhenAll(tasks).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-
-            process.Dispose();
+            finally { _writeGate.Release(); }
+            await Task.WhenAll(process.WaitForExitAsync(timeout.Token),
+                _stdoutTask ?? Task.CompletedTask, _stderrTask ?? Task.CompletedTask)
+                .WaitAsync(timeout.Token).ConfigureAwait(false);
         }
-
-        _writeGate.Dispose();
-        _lifetime.Dispose();
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+        catch (Exception e) when (e is IOException or InvalidOperationException)
+        {
+            // The server may have closed its pipes before the EOF request.
+        }
+        finally
+        {
+            _lifetime.Cancel();
+            process?.Dispose();
+            _lifetime.Dispose();
+        }
     }
 
     private static ProcessStartInfo CreateStartInfo(CodexCommand resolvedCommand)

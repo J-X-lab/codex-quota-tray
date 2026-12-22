@@ -8,3 +8,11 @@ public interface IAccountUsageSource
 
     Task<string> ReadAccountKeyAsync(CancellationToken cancellationToken);
 }
+
+internal sealed record AccountIdentity(string? Key, string? Stamp);
+
+internal interface IAccountSessionSource
+{
+    event Action<bool>? AccountChanged;
+    Task<AccountIdentity> ReadIdentityAsync(CancellationToken token);
+}

@@ -13,6 +13,17 @@ public sealed class DetailsViewModelTests
         ObservedAt: DateTimeOffset.Parse("2026-07-13T05:30:00Z"));
 
     [Fact]
+    public void FooterUsesActualPreferenceAndDoesNotPromiseDataWhenEmpty()
+    {
+        Assert.Contains("30 秒", DetailsViewModel.Create(Snapshot, ManualRefreshStatus.None,
+            TimeZoneInfo.Utc, refreshInterval: TimeSpan.FromSeconds(30)).FooterText);
+        Assert.Contains("5 分钟", DetailsViewModel.Create(Snapshot, ManualRefreshStatus.None,
+            TimeZoneInfo.Utc, refreshInterval: TimeSpan.FromMinutes(5)).FooterText);
+        Assert.DoesNotContain("保留", DetailsViewModel.Create(null, ManualRefreshStatus.Failure,
+            TimeZoneInfo.Utc).FooterText);
+    }
+
+    [Fact]
     public void Create_FormatsApprovedPrimaryQuotaFields()
     {
         var viewModel = DetailsViewModel.Create(
@@ -68,29 +79,29 @@ public sealed class DetailsViewModelTests
     }
 
     [Fact]
-    public void Create_FormatsEstimatedExpiryWhenConfigured()
+    public void Create_KeepsResetVisibleAcrossRefreshIntervals()
     {
         var viewModel = DetailsViewModel.Create(
             Snapshot,
             ManualRefreshStatus.None,
             TimeZoneInfo.Utc,
-            new DateOnly(2026, 8, 13));
+            refreshInterval: TimeSpan.FromMinutes(10));
 
-        Assert.Equal("2026-08-13", viewModel.EstimatedExpiryText);
-        Assert.Equal(
-            "Codex 剩余 96% · 重置 2026-07-20 01:05",
-            viewModel.TooltipText);
+        Assert.Equal("2026-07-20 01:05", viewModel.ResetText);
+        Assert.Equal("Codex 剩余 96% · 重置 2026-07-20 01:05", viewModel.TooltipText);
+        Assert.Equal("最后更新 05:30 · 每 10 分钟自动刷新", viewModel.FooterText);
     }
 
     [Fact]
-    public void Create_OmitsEstimatedExpiryWhenNotConfigured()
+    public void Create_LeavesUnavailableResetBlankWhenServerSendsNoTime()
     {
         var viewModel = DetailsViewModel.Create(
-            Snapshot,
+            Snapshot with { ResetsAt = null },
             ManualRefreshStatus.None,
             TimeZoneInfo.Utc);
 
-        Assert.Null(viewModel.EstimatedExpiryText);
+        Assert.Equal("--", viewModel.ResetText);
+        Assert.DoesNotContain("预计到期", viewModel.TooltipText);
     }
 
     [Fact]

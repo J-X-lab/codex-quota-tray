@@ -14,6 +14,21 @@ public sealed class RefreshCoordinatorTests
         ObservedAt: DateTimeOffset.UtcNow);
 
     [Fact]
+    public async Task InitialAccountAnnouncementInvalidatesInFlightReadWithoutUsingRetryBudget()
+    {
+        var source = new SequenceQuotaSource(new InvalidDataException(), Snapshot);
+        source.AnnounceOnFirstRead = true;
+        var delay = new RecordingDelay();
+        await using var refresh = new RefreshCoordinator(source, delay);
+        var result = await refresh.RefreshAsync(RefreshTrigger.Automatic, CancellationToken.None);
+        Assert.True(result.Succeeded);
+        Assert.Empty(delay.Delays);
+        Assert.Equal(2, source.ReadCount);
+        source.Notify(false);
+        Assert.Null(refresh.CurrentSnapshot);
+    }
+
+    [Fact]
     public async Task RefreshAsync_RetriesTwiceThenFailsAndKeepsPreviousSnapshot()
     {
         var source = new SequenceQuotaSource(
@@ -166,15 +181,20 @@ public sealed class RefreshCoordinatorTests
         Assert.Equal([true, false], states);
     }
 
-    private sealed class SequenceQuotaSource(params object[] results) : IQuotaSource
+    private sealed class SequenceQuotaSource(params object[] results) : IQuotaSource, IAccountSessionSource
     {
         private readonly Queue<object> _results = new(results);
+        internal bool AnnounceOnFirstRead { get; set; }
+        public event Action<bool>? AccountChanged;
+        public void Notify(bool active) => AccountChanged?.Invoke(active);
+        public Task<AccountIdentity> ReadIdentityAsync(CancellationToken token) => throw new NotSupportedException();
         public int ReadCount { get; private set; }
         public event EventHandler<QuotaSnapshot>? QuotaUpdated;
 
         public Task<QuotaSnapshot> ReadAsync(CancellationToken cancellationToken)
         {
             ReadCount++;
+            if (AnnounceOnFirstRead && ReadCount == 1) Notify(true);
             var next = _results.Dequeue();
             return next is Exception error
                 ? Task.FromException<QuotaSnapshot>(error)

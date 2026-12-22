@@ -1,0 +1,147 @@
+using CodexQuota.Domain;
+using CodexQuota.SystemIntegration;
+
+namespace CodexQuota.Tests.SystemIntegration;
+
+public sealed class QuotaHistoryTrendsTests
+{
+    private static readonly DateTimeOffset Start = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void Create_NormalizesOrderInvalidValuesAndSameSecondCorrections()
+    {
+        var trend = QuotaHistoryTrends.Create([
+            Point(4, 30), Point(1, 10), Point(2, 90), Point(2, 20), Point(3, -1), Point(5, 101)
+        ]);
+
+        Assert.Equal(3, trend.SampleCount);
+        Assert.Equal([10, 20, 30], trend.Points.Select(s => s.UsedPercent));
+        Assert.Equal(20d, trend.UsagePercent);
+        Assert.Equal(0, trend.ResetCount);
+    }
+
+    [Fact]
+    public void Create_EmptyAndSingleSampleDoNotInventUsage()
+    {
+        var empty = QuotaHistoryTrends.Create([]);
+        Assert.Null(empty.UsagePercent);
+        Assert.Empty(empty.Points);
+        Assert.Equal(0, empty.SampleCount);
+        Assert.Equal(0d, QuotaHistoryTrends.Create([Point(1, 80)]).UsagePercent);
+    }
+
+    [Fact]
+    public void Create_RecognizesRolloverWhenConsumptionCatchesUpBetweenReadings()
+    {
+        var trend = QuotaHistoryTrends.Create([
+            Point(0, 20, 30), Point(10, 31, 30),
+            Point(30, 31, 330), Point(31, 50, 330),
+            Point(360, 63, 630)
+        ]);
+
+        Assert.Equal(11 + 31 + 19 + 63d, trend.UsagePercent);
+        Assert.Equal(2, trend.ResetCount);
+    }
+
+    [Fact]
+    public void Create_DoesNotTreatScheduleDriftOrStaleResetTimestampAsNewCycle()
+    {
+        var trend = QuotaHistoryTrends.Create([
+            Point(0, 5, 60), Point(30, 10, 62), Point(63, 15, 62), Point(64, 20, 62)
+        ]);
+
+        Assert.Equal(15d, trend.UsagePercent);
+        Assert.Equal(0, trend.ResetCount);
+    }
+
+    [Fact]
+    public void SameCycleRoundingCorrections_DoNotAccumulateRecoveryTwice()
+    {
+        var samples = new[] { 50, 52, 51, 50, 52, 51, 53 }
+            .Select((v, i) => Point(i, v, 90)).ToArray();
+        var trend = QuotaHistoryTrends.Create(samples);
+
+        Assert.Equal(3d, trend.UsagePercent);
+        Assert.Equal(0, trend.ResetCount);
+        Assert.False(QuotaHistoryTrends.IsReset(samples[1], samples[2]));
+        Assert.False(QuotaHistoryTrends.IsReset(Point(1, 52, 90), Point(2, 50, 90)));
+    }
+
+    [Fact]
+    public void ManualResetAndLegacyDrop_StartNewCycleEvenWhenScheduleIsMissingOrUnchanged()
+    {
+        var trend = QuotaHistoryTrends.Create([
+            Point(0, 75, 90), Point(10, 80, 90), Point(15, 2, 90), Point(20, 8, 90),
+            Point(21, 7), Point(22, 8)
+        ]);
+
+        Assert.Equal(5 + 8 + 8d, trend.UsagePercent);
+        Assert.Equal(2, trend.ResetCount);
+        Assert.True(QuotaHistoryTrends.IsReset(Point(1, 20, 90), Point(2, 19, 91)));
+    }
+
+    [Fact]
+    public void TinyBudgets_StillUseFullPrecisionCountsAndRespectSeriesOffsets()
+    {
+        var points = Enumerable.Range(0, 160)
+            .Select(i => Point(i, i % 27, 30 + i / 30 * 30))
+            .ToArray();
+        var expected = QuotaHistoryTrends.Create(points[3..^1]);
+        for (var budget = 2; budget < points.Length; budget++)
+        {
+            var trend = QuotaHistoryTrends.FromRange(points, 3, points.Length - 4, budget);
+            Assert.Equal(expected.SampleCount, trend.SampleCount);
+            Assert.Equal(expected.ResetCount, trend.ResetCount);
+            Assert.Equal(expected.UsagePercent, trend.UsagePercent);
+            Assert.Equal(points[3], trend.Points[0]);
+            Assert.Equal(points[^2], trend.Points[^1]);
+            Assert.InRange(trend.Points.Count, 2, budget);
+        }
+    }
+
+    [Fact]
+    public void Create_AccumulatesLegacyRolloverAndKeepsEachEdgeWhenDecimated()
+    {
+        var values = Enumerable.Range(0, 600).Select(i => Point(i, (i / 2) % 100)).ToArray();
+        var trend = QuotaHistoryTrends.Create(values, maxPoints: 32);
+
+        Assert.Equal(297d, trend.UsagePercent);
+        Assert.Equal(600, trend.SampleCount);
+        Assert.Equal(2, trend.ResetCount);
+        Assert.InRange(trend.Points.Count, 6, 32);
+        Assert.Equal(values[0], trend.Points[0]);
+        Assert.Equal(values[^1], trend.Points[^1]);
+        Assert.Contains(values[199], trend.Points);
+        Assert.Contains(values[200], trend.Points);
+        Assert.Contains(values[399], trend.Points);
+        Assert.Contains(values[400], trend.Points);
+        Assert.True(trend.Points.Zip(trend.Points.Skip(1)).All(p => p.First.ObservedAt < p.Second.ObservedAt));
+    }
+
+    [Fact]
+    public void Create_WhenManyResetsExceedPixelBudget_CountsAllCyclesBeforeSampling()
+    {
+        var dense = Enumerable.Range(0, 3000).Select(i => Point(i, i % 2 == 0 ? 0 : 99)).ToArray();
+        var trend = QuotaHistoryTrends.Create(dense, maxPoints: 25);
+
+        Assert.Equal(1499, trend.ResetCount);
+        Assert.Equal(1500 * 99d, trend.UsagePercent);
+        Assert.InRange(trend.Points.Count, 2, 25);
+        Assert.Equal(dense[0], trend.Points[0]);
+        Assert.Equal(dense[^1], trend.Points[^1]);
+    }
+
+    [Fact]
+    public void Create_ProtectsPublishedDataAndRejectsInvalidBudgets()
+    {
+        var source = new[] { Point(1, 10), Point(2, 11), Point(3, 12) };
+        var trend = QuotaHistoryTrends.Create(source, maxPoints: 2);
+        source[0] = Point(1, 100);
+        Assert.Equal(10, trend.Points[0].UsedPercent);
+        Assert.Equal(12, trend.Points[^1].UsedPercent);
+        Assert.Throws<ArgumentOutOfRangeException>(() => QuotaHistoryTrends.Create(source, 1));
+    }
+
+    private static QuotaHistorySample Point(int minute, int used, int? resetMinute = null) =>
+        new(Start.AddMinutes(minute), used, resetMinute is null ? null : Start.AddMinutes(resetMinute.Value));
+}

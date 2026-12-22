@@ -1,5 +1,3 @@
-using System.Text;
-using System.Text.Json;
 using CodexQuota.Domain;
 
 namespace CodexQuota.SystemIntegration;
@@ -7,110 +5,42 @@ namespace CodexQuota.SystemIntegration;
 public sealed class QuotaHistoryService
 {
     private static readonly TimeSpan Retention = TimeSpan.FromDays(30);
-    private static readonly JsonSerializerOptions JsonOptions =
-        new(JsonSerializerDefaults.Web);
-    private static readonly UTF8Encoding Utf8WithoutBom = new(false);
-
-    private readonly string _filePath;
     private readonly TimeProvider _timeProvider;
-    private readonly object _gate = new();
-    private readonly List<StoredQuotaSample> _samples = [];
+    private readonly QuotaHistoryJournal _journal;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Dictionary<(QuotaHistoryIndex.Slice Slice, int Budget), QuotaHistoryTrend> _views = [];
+    private QuotaHistoryIndex _index = new();
     private DateOnly _lastCleanupDate;
+    private bool _loaded;
 
     public QuotaHistoryService(string filePath, TimeProvider timeProvider)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ArgumentNullException.ThrowIfNull(timeProvider);
-        _filePath = Path.GetFullPath(filePath);
         _timeProvider = timeProvider;
-        LoadSafely();
+        _journal = new QuotaHistoryJournal(Path.GetFullPath(filePath));
     }
 
     public void Record(string accountKey, QuotaSnapshot snapshot)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(accountKey);
-        ArgumentNullException.ThrowIfNull(snapshot);
-        var samples = CreateStoredSamples(accountKey, snapshot);
-        if (samples.Count == 0)
+        _gate.Wait();
+        try
         {
-            return;
+            RecordCore(accountKey, snapshot);
         }
-
-        lock (_gate)
+        finally
         {
-            var addedSample = false;
-            foreach (var sample in samples)
-            {
-                if (IsLatestSampleForWindow(sample))
-                {
-                    continue;
-                }
-
-                _samples.Add(sample);
-                AppendSafely(sample);
-                addedSample = true;
-            }
-
-            if (addedSample)
-            {
-                CleanupIfNeeded();
-            }
+            _gate.Release();
         }
     }
 
-    private static IReadOnlyList<StoredQuotaSample> CreateStoredSamples(
-        string accountKey,
-        QuotaSnapshot snapshot)
-    {
-        var samples = new List<StoredQuotaSample>(2);
-        if (snapshot.WindowDurationMinutes is > 0)
+    public Task RecordAsync(
+        string accountKey, QuotaSnapshot snapshot, CancellationToken cancellationToken = default) =>
+        RunAsync(() =>
         {
-            samples.Add(CreateStoredSample(
-                accountKey,
-                snapshot.ObservedAt,
-                snapshot.UsedPercent,
-                snapshot.WindowDurationMinutes.Value));
-        }
-
-        var secondary = snapshot.SecondaryWindow;
-        if (secondary?.WindowDurationMinutes is > 0 &&
-            secondary.WindowDurationMinutes != snapshot.WindowDurationMinutes)
-        {
-            samples.Add(CreateStoredSample(
-                accountKey,
-                snapshot.ObservedAt,
-                secondary.UsedPercent,
-                secondary.WindowDurationMinutes.Value));
-        }
-
-        return samples;
-    }
-
-    private static StoredQuotaSample CreateStoredSample(
-        string accountKey,
-        DateTimeOffset observedAt,
-        int usedPercent,
-        long windowDurationMinutes) =>
-        new(
-            accountKey,
-            observedAt.ToUnixTimeSeconds(),
-            Math.Clamp(usedPercent, 0, 100),
-            windowDurationMinutes);
-
-    private bool IsLatestSampleForWindow(StoredQuotaSample candidate)
-    {
-        for (var index = _samples.Count - 1; index >= 0; index--)
-        {
-            var sample = _samples[index];
-            if (sample.AccountKey == candidate.AccountKey &&
-                sample.WindowDurationMinutes == candidate.WindowDurationMinutes)
-            {
-                return sample == candidate;
-            }
-        }
-
-        return false;
-    }
+            RecordCore(accountKey, snapshot);
+            return true;
+        }, cancellationToken);
 
     public IReadOnlyList<QuotaHistorySample> GetSamples(
         string accountKey,
@@ -119,38 +49,178 @@ public sealed class QuotaHistoryService
         TimeZoneInfo timeZone,
         long windowDurationMinutes)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(accountKey);
-        ArgumentNullException.ThrowIfNull(timeZone);
-        var (start, end) = GetRange(range, now, timeZone);
-        if (end < start)
+        _gate.Wait();
+        try
         {
-            return [];
+            var slice = Find(accountKey, range, now, timeZone, windowDurationMinutes);
+            return QuotaHistoryTrends.CopyRange(slice.Series, slice.Start, slice.Count);
         }
-
-        lock (_gate)
+        finally
         {
-            return _samples
-                .Where(sample =>
-                    sample.AccountKey == accountKey &&
-                    sample.ObservedAtUnixSeconds >= start.ToUnixTimeSeconds() &&
-                    sample.ObservedAtUnixSeconds <= end.ToUnixTimeSeconds() &&
-                    MatchesWindow(sample.WindowDurationMinutes, windowDurationMinutes))
-                .OrderBy(sample => sample.ObservedAtUnixSeconds)
-                .Select(sample => new QuotaHistorySample(
-                    DateTimeOffset.FromUnixTimeSeconds(sample.ObservedAtUnixSeconds),
-                    sample.UsedPercent))
-                .ToArray();
+            _gate.Release();
         }
     }
 
-    private static bool MatchesWindow(long? storedWindow, long requestedWindow)
-    {
-        if (requestedWindow == 10080 && storedWindow is null)
+    public Task<QuotaHistoryTrend> GetTrendAsync(
+        string accountKey,
+        QuotaHistoryRange range,
+        DateTimeOffset now,
+        TimeZoneInfo timeZone,
+        long windowDurationMinutes,
+        int maxPoints = 640,
+        CancellationToken cancellationToken = default,
+        long? pinnedUtcTicks = null) =>
+        RunAsync(() =>
         {
-            return true;
+            ArgumentOutOfRangeException.ThrowIfLessThan(maxPoints, 2);
+            var slice = Find(accountKey, range, now, timeZone, windowDurationMinutes);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (pinnedUtcTicks.HasValue && slice.Count > maxPoints)
+                return QuotaHistoryTrends.FromRange(slice.Series, slice.Start, slice.Count, maxPoints, pinnedUtcTicks);
+            if (_views.TryGetValue((slice, maxPoints), out var cached))
+            {
+                return cached;
+            }
+            var trend = QuotaHistoryTrends.FromRange(slice.Series, slice.Start, slice.Count, maxPoints);
+            // Six ranges for two windows. Never retain unbounded caller-selected point budgets.
+            if (_views.Count >= 12)
+            {
+                _views.Clear();
+            }
+            if (maxPoints <= 2048)
+            {
+                _views[(slice, maxPoints)] = trend;
+            }
+            return trend;
+        }, cancellationToken);
+
+    // Queue before scheduling work: a subsequent range request must see earlier records.
+    // Cancellation may skip a queued write, but never interrupt an in-progress append.
+    private async Task<T> RunAsync<T>(Func<T> work, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(work, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private QuotaHistoryIndex.Slice Find(
+        string key, QuotaHistoryRange range, DateTimeOffset now, TimeZoneInfo zone, long duration)
+    {
+        ValidateKey(key);
+        ArgumentNullException.ThrowIfNull(zone);
+        var (start, end) = GetRange(range, now, zone);
+        EnsureLoaded();
+        return _index.Find(new(key, duration), start.ToUnixTimeSeconds(), end.ToUnixTimeSeconds());
+    }
+
+    private void EnsureLoaded()
+    {
+        if (_journal.ReloadRequested)
+        {
+            InvalidateIndex();
+        }
+        if (_loaded)
+        {
+            return;
         }
 
-        return storedWindow == requestedWindow;
+        _lastCleanupDate = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        if (_journal.TryLoad(_timeProvider.GetUtcNow() - Retention, out var loaded))
+        {
+            var recovered = false;
+            foreach (var pending in _index.Entries())
+            {
+                recovered |= loaded.Upsert(pending);
+            }
+            _index = loaded;
+            _views.Clear();
+            _loaded = true;
+            if (recovered)
+            {
+                _journal.Save([], _index, true);
+            }
+        }
+    }
+
+    private void RecordCore(string accountKey, QuotaSnapshot snapshot)
+    {
+        ValidateKey(accountKey);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var primary = snapshot.WindowDurationMinutes;
+        var secondary = snapshot.SecondaryWindow;
+        if (primary is not > 0 && secondary?.WindowDurationMinutes is not > 0)
+        {
+            return;
+        }
+
+        if (_loaded && _journal.HasChanged())
+        {
+            // An externally restored or deleted file is authoritative. Do not
+            // merge the old in-memory history back over the user's replacement.
+            InvalidateIndex();
+        }
+        EnsureLoaded();
+        var at = snapshot.ObservedAt.ToUnixTimeSeconds();
+        var cutoff = (_timeProvider.GetUtcNow() - Retention).ToUnixTimeSeconds();
+        if (at < cutoff)
+        {
+            return;
+        }
+
+        var updates = new List<QuotaHistoryEntry>(2);
+        if (primary is > 0)
+        {
+            Add(primary.Value, snapshot.UsedPercent, snapshot.ResetsAt);
+        }
+        if (secondary?.WindowDurationMinutes is > 0 && secondary.WindowDurationMinutes != primary)
+        {
+            Add(secondary.WindowDurationMinutes.Value, secondary.UsedPercent, secondary.ResetsAt);
+        }
+        Persist(updates, cutoff);
+
+        void Add(long duration, int used, DateTimeOffset? reset)
+        {
+            var entry = new QuotaHistoryEntry(accountKey, at, Math.Clamp(used, 0, 100),
+                duration, reset?.ToUnixTimeSeconds());
+            if (_index.Upsert(entry))
+            {
+                updates.Add(entry);
+            }
+        }
+    }
+
+    private void InvalidateIndex()
+    {
+        _index = new QuotaHistoryIndex();
+        _views.Clear();
+        _loaded = false;
+    }
+
+    private void Persist(List<QuotaHistoryEntry> updates, long cutoff)
+    {
+        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        var expired = _lastCleanupDate != today && _index.RemoveBefore(cutoff);
+        _lastCleanupDate = today;
+        if (updates.Count > 0 || expired)
+        {
+            _views.Clear();
+        }
+        if (_loaded && (updates.Count > 0 || expired || _journal.PendingRewrite))
+        {
+            _journal.Save(updates, _index, expired);
+        }
+    }
+
+    private static void ValidateKey(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(key.Length, QuotaHistoryEntry.MaxKeyLength);
     }
 
     internal static (DateTimeOffset Start, DateTimeOffset End) GetRange(
@@ -181,126 +251,4 @@ public sealed class QuotaHistoryService
         };
         return (now - duration, now);
     }
-
-    private void LoadSafely()
-    {
-        if (!File.Exists(_filePath))
-        {
-            _lastCleanupDate = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
-            return;
-        }
-
-        var cutoff = (_timeProvider.GetUtcNow() - Retention).ToUnixTimeSeconds();
-        var needsRewrite = false;
-        try
-        {
-            foreach (var line in File.ReadLines(_filePath, Utf8WithoutBom))
-            {
-                try
-                {
-                    var sample = JsonSerializer.Deserialize<StoredQuotaSample>(line, JsonOptions);
-                    if (sample is null ||
-                        string.IsNullOrWhiteSpace(sample.AccountKey) ||
-                        sample.UsedPercent is < 0 or > 100 ||
-                        sample.WindowDurationMinutes is <= 0)
-                    {
-                        needsRewrite = true;
-                        continue;
-                    }
-
-                    if (sample.ObservedAtUnixSeconds < cutoff)
-                    {
-                        needsRewrite = true;
-                        continue;
-                    }
-
-                    _samples.Add(sample);
-                }
-                catch (JsonException)
-                {
-                    needsRewrite = true;
-                }
-            }
-
-            _samples.Sort((left, right) =>
-                left.ObservedAtUnixSeconds.CompareTo(right.ObservedAtUnixSeconds));
-            if (needsRewrite)
-            {
-                RewriteSafely();
-            }
-        }
-        catch (Exception error) when (
-            error is IOException or UnauthorizedAccessException)
-        {
-            _samples.Clear();
-        }
-
-        _lastCleanupDate = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
-    }
-
-    private void AppendSafely(StoredQuotaSample sample)
-    {
-        try
-        {
-            var directory = Path.GetDirectoryName(_filePath)
-                ?? throw new InvalidOperationException("Quota history directory is unavailable.");
-            Directory.CreateDirectory(directory);
-            File.AppendAllText(
-                _filePath,
-                JsonSerializer.Serialize(sample, JsonOptions) + Environment.NewLine,
-                Utf8WithoutBom);
-        }
-        catch (Exception error) when (
-            error is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
-
-    private void CleanupIfNeeded()
-    {
-        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
-        if (today == _lastCleanupDate)
-        {
-            return;
-        }
-
-        _lastCleanupDate = today;
-        var cutoff = (_timeProvider.GetUtcNow() - Retention).ToUnixTimeSeconds();
-        _samples.RemoveAll(sample => sample.ObservedAtUnixSeconds < cutoff);
-        RewriteSafely();
-    }
-
-    private void RewriteSafely()
-    {
-        try
-        {
-            var directory = Path.GetDirectoryName(_filePath)
-                ?? throw new InvalidOperationException("Quota history directory is unavailable.");
-            Directory.CreateDirectory(directory);
-            var temporaryPath = $"{_filePath}.{Guid.NewGuid():N}.tmp";
-            try
-            {
-                var lines = _samples.Select(sample => JsonSerializer.Serialize(sample, JsonOptions));
-                File.WriteAllLines(temporaryPath, lines, Utf8WithoutBom);
-                File.Move(temporaryPath, _filePath, overwrite: true);
-            }
-            finally
-            {
-                if (File.Exists(temporaryPath))
-                {
-                    File.Delete(temporaryPath);
-                }
-            }
-        }
-        catch (Exception error) when (
-            error is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
-
-    private sealed record StoredQuotaSample(
-        string AccountKey,
-        long ObservedAtUnixSeconds,
-        int UsedPercent,
-        long? WindowDurationMinutes = null);
 }

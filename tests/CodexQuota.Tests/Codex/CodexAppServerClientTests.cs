@@ -11,6 +11,20 @@ public sealed class CodexAppServerClientTests
         DateTimeOffset.Parse("2026-07-13T05:00:00Z");
 
     [Fact]
+    public async Task OnlyAccountNotificationsTriggerIdentityReset()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        var notifications = new List<bool>();
+        client.AccountChanged += notifications.Add;
+        await InitializeAsync(client, connection);
+        Assert.Empty(notifications);
+        connection.SendIncoming("""{"method":"account/updated","params":{"authMode":"chatgpt"}}""");
+        connection.SendIncoming("""{"method":"account/updated","params":{"authMode":null}}""");
+        Assert.Equal([true, false], notifications);
+    }
+
+    [Fact]
     public async Task StartAsync_SendsInitializeThenInitialized()
     {
         var connection = new FakeJsonLineConnection();
@@ -20,6 +34,9 @@ public sealed class CodexAppServerClientTests
         var initialize = await ReadMessageAsync(connection);
         Assert.Equal("initialize", initialize.RootElement.GetProperty("method").GetString());
         Assert.Equal(0, initialize.RootElement.GetProperty("id").GetInt64());
+        Assert.Equal(typeof(CodexAppServerClient).Assembly.GetName().Version!.ToString(3),
+            initialize.RootElement.GetProperty("params").GetProperty("clientInfo")
+                .GetProperty("version").GetString());
         Assert.Equal(
             "codex_quota_tray",
             initialize.RootElement
@@ -32,6 +49,163 @@ public sealed class CodexAppServerClientTests
         await startTask;
         var initialized = await ReadMessageAsync(connection);
         Assert.Equal("initialized", initialized.RootElement.GetProperty("method").GetString());
+    }
+
+    [Fact]
+    public async Task InvalidAndUnrelatedNotificationsDoNotRaiseEventsOrInterruptSubsequentUpdates()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        await InitializeAsync(client, connection);
+        await CompleteReadAsync(client, connection);
+        var observed = new List<QuotaSnapshot>();
+        client.QuotaUpdated += (_, snapshot) => observed.Add(snapshot);
+
+        connection.SendIncoming("[]");
+        connection.SendIncoming("""{"id":"invalid","result":{}}""");
+        connection.SendIncoming("""{"method":{},"params":{}}""");
+        connection.SendIncoming("""{"method":"account/login/completed","params":null}""");
+        connection.SendIncoming("""{"method":"account/rateLimits/updated","params":[] }""");
+        connection.SendIncoming("""
+        {"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"spark","primary":{"usedPercent":82}}}}
+        """);
+        connection.SendIncoming("""
+        {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":4}}}}
+        """);
+        connection.SendIncoming("""
+        {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":15}}}}
+        """);
+
+        Assert.Equal(15, Assert.Single(observed).UsedPercent);
+    }
+
+    [Fact]
+    public async Task ServerErrorsDoNotExposeRawAccountData()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        await InitializeAsync(client, connection);
+        var read = client.ReadAsync(CancellationToken.None);
+        using var request = await ReadMessageAsync(connection);
+        var id = request.RootElement.GetProperty("id").GetInt64();
+        connection.SendIncoming($$"""
+        { "id": {{id}}, "error":{"code":-32603,"message":"secret-id@example.com"} }
+        """);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => read);
+        Assert.DoesNotContain("secret-id", error.Message);
+    }
+
+    [Fact]
+    public async Task AuthChange_DropsOldSnapshotAndRejectsLateReadBeforeAnyMerge()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        await InitializeAsync(client, connection);
+        await CompleteReadAsync(client, connection, FullRateLimitsResult);
+        var observed = new List<QuotaSnapshot>();
+        client.QuotaUpdated += (_, snapshot) => observed.Add(snapshot);
+
+        var late = client.ReadAsync(CancellationToken.None);
+        using var request = await ReadMessageAsync(connection);
+        var id = request.RootElement.GetProperty("id").GetInt64();
+        connection.SendIncoming("""{"method":"account/updated","params":{"authMode":"chatgpt"}}""");
+        connection.SendIncoming($"{{\"id\":{id},\"result\":{FullRateLimitsResult}}}");
+        await Assert.ThrowsAsync<InvalidDataException>(() => late);
+        const string partial = """
+        {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":39}}}}
+        """;
+        connection.SendIncoming(partial);
+        Assert.Empty(observed);
+
+        await CompleteReadAsync(client, connection, PlusRateLimitsResult);
+        connection.SendIncoming(partial);
+        Assert.Equal("Plus", Assert.Single(observed).Benefits?.PlanName);
+    }
+
+    [Fact]
+    public async Task AuthChange_RejectsLateIdentityAndUsageResponses()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        await InitializeAsync(client, connection);
+
+        var key = client.ReadAccountKeyAsync(CancellationToken.None);
+        using var keyRequest = await ReadMessageAsync(connection);
+        var keyId = keyRequest.RootElement.GetProperty("id").GetInt64();
+        var usage = client.ReadUsageAsync(CancellationToken.None);
+        using var usageRequest = await ReadMessageAsync(connection);
+        var usageId = usageRequest.RootElement.GetProperty("id").GetInt64();
+
+        connection.SendIncoming("""{"method":"account/updated","params":{"authMode":null}}""");
+        connection.SendIncoming("{\"id\":" + keyId + ",\"result\":{\"account\":{\"type\":\"chatgpt\"}}}");
+        connection.SendIncoming("{\"id\":" + usageId + ",\"result\":{\"summary\":{\"lifetimeTokens\":23}}}");
+        await Assert.ThrowsAsync<InvalidDataException>(() => key);
+        await Assert.ThrowsAsync<InvalidDataException>(() => usage);
+    }
+
+    [Fact]
+    public async Task AuthChange_RejectsLateSignedOutIdentity()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        await InitializeAsync(client, connection);
+        var identity = ((IAccountSessionSource)client).ReadIdentityAsync(CancellationToken.None);
+        using var request = await ReadMessageAsync(connection);
+        var id = request.RootElement.GetProperty("id").GetInt64();
+
+        connection.SendIncoming("""{"method":"account/updated","params":{"authMode":"chatgpt"}}""");
+        connection.SendIncoming("{\"id\":" + id + ",\"result\":{\"account\":null}}");
+        await Assert.ThrowsAsync<InvalidDataException>(() => identity);
+    }
+
+    [Fact]
+    public async Task InvalidLoginNotificationsAreIgnoredAndFailureMessagesAreRedacted()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        await InitializeAsync(client, connection);
+        var start = client.StartChatGptLoginAsync(CancellationToken.None);
+        using var request = await ReadMessageAsync(connection);
+        var id = request.RootElement.GetProperty("id").GetInt64();
+        connection.SendIncoming($$"""
+        { "id":{{id}}, "result":{"loginId":"demo","authUrl":"https://auth.openai.com"} }
+        """);
+        var login = await start;
+        connection.SendIncoming("""{"method":"account/login/completed","params":{"loginId":"demo"}}""");
+        connection.SendIncoming("""{"method":"account/login/completed","params":{"loginId":123,"success":true}}""");
+        connection.SendIncoming("""{"method":"account/login/completed","params":{"loginId":"wrong","success":true}}""");
+        Assert.False(login.Completion.IsCompleted);
+        connection.SendIncoming("""
+        {"method":"account/login/completed","params":{"loginId":null,"success":false,"error":"sensitive-details"}}
+        """);
+        var result = await login.Completion.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.False(result.Succeeded);
+        Assert.NotNull(result.Error);
+        Assert.DoesNotContain("sensitive-details", result.Error);
+    }
+
+    [Fact]
+    public async Task InvalidEnvelopesAreIgnoredUntilAValidNotification()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        await InitializeAsync(client, connection);
+        await CompleteReadAsync(client, connection);
+        var observed = new List<QuotaSnapshot>();
+        client.QuotaUpdated += (_, snapshot) => observed.Add(snapshot);
+        connection.SendIncoming("{");
+        connection.SendIncoming("""{"method":"\ud800","params":{}}""");
+        connection.SendIncoming("""
+        {"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"\ud800","primary":{"usedPercent":22}}}}
+        """);
+        connection.SendIncoming("""{"method":"account/unknown","params":{}}""");
+        connection.SendIncoming("""
+        {"id":999,"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":99}}}}
+        """);
+        connection.SendIncoming("""
+        {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":12}}}}
+        """);
+        Assert.Equal(12, Assert.Single(observed).UsedPercent);
     }
 
     [Fact]
@@ -278,6 +452,113 @@ public sealed class CodexAppServerClientTests
     }
 
     [Fact]
+    public async Task StartAsync_CloseDuringInitializedWriteDoesNotResurrectDeadConnection()
+    {
+        var first = new FakeJsonLineConnection();
+        var second = new FakeJsonLineConnection();
+        first.OnWrite = line =>
+        {
+            if (line.Contains("\"initialized\"", StringComparison.Ordinal)) first.Close();
+            return Task.CompletedTask;
+        };
+        var connections = new Queue<IJsonLineConnection>([first, second]);
+        await using var client = CreateClient(connections.Dequeue);
+
+        await Assert.ThrowsAsync<IOException>(() => InitializeAsync(client, first));
+        await InitializeAsync(client, second).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(96, (await CompleteReadAsync(client, second)).RemainingPercent);
+    }
+
+    [Fact]
+    public async Task RealLogoutDuringHandshakeIsNotMistakenForConnectionLoss()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        var events = new List<bool>();
+        client.AccountChanged += events.Add;
+        connection.OnWrite = line =>
+        {
+            if (line.Contains("\"initialized\"", StringComparison.Ordinal))
+                connection.SendIncoming("""{"method":"account/updated","params":{"authMode":null}}""");
+            return Task.CompletedTask;
+        };
+
+        await InitializeAsync(client, connection);
+        Assert.False(Assert.Single(events));
+        var read = ((IAccountSessionSource)client).ReadIdentityAsync(CancellationToken.None);
+        using var request = await ReadMessageAsync(connection);
+        var id = request.RootElement.GetProperty("id").GetInt64();
+        connection.SendIncoming("{\"id\":" + id + ",\"result\":{\"account\":null}}");
+        Assert.Null((await read).Key);
+    }
+
+    [Fact]
+    public async Task FailedWriteWithoutClosedEventFailsOtherPendingRequestsAndReconnects()
+    {
+        var first = new FakeJsonLineConnection();
+        var second = new FakeJsonLineConnection();
+        var connections = new Queue<IJsonLineConnection>([first, second]);
+        await using var client = CreateClient(connections.Dequeue);
+        await InitializeAsync(client, first);
+        var waiting = client.ReadUsageAsync(CancellationToken.None);
+        await first.ReadOutgoingAsync();
+        first.OnWrite = _ => Task.FromException(new IOException("Transport closed."));
+
+        await Assert.ThrowsAsync<IOException>(() => client.ReadAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<IOException>(() => waiting);
+        await InitializeAsync(client, second).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(96, (await CompleteReadAsync(client, second)).RemainingPercent);
+    }
+
+    [Fact]
+    public async Task ClosedConnectionCannotSendLateAccountOrQuotaNotifications()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        await InitializeAsync(client, connection);
+        await CompleteReadAsync(client, connection);
+        var updates = 0;
+        client.AccountChanged += _ => updates++;
+        client.QuotaUpdated += (_, _) => updates++;
+
+        connection.Close();
+        connection.SendIncoming("""
+        {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":58}}}}
+        """);
+        connection.SendIncoming("""{"method":"account/updated","params":{"authMode":null}}""");
+        Assert.Equal(0, updates);
+    }
+
+    [Fact]
+    public async Task DelayedWriteFailureFromPreviousConnectionDoesNotFailNewRequests()
+    {
+        var first = new FakeJsonLineConnection();
+        var second = new FakeJsonLineConnection();
+        var connections = new Queue<IJsonLineConnection>([first, second]);
+        await using var client = CreateClient(connections.Dequeue);
+        await InitializeAsync(client, first);
+        var delayedWrite = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        first.OnWrite = _ => delayedWrite.Task;
+        var staleCallbacks = first.CaptureCallbacks();
+        var accountEvents = 0;
+        client.AccountChanged += _ => accountEvents++;
+        var old = client.ReadAsync(CancellationToken.None);
+        await first.ReadOutgoingAsync();
+        first.Close();
+        await InitializeAsync(client, second);
+        var current = client.ReadAsync(CancellationToken.None);
+        using var request = await ReadMessageAsync(second);
+        var id = request.RootElement.GetProperty("id").GetInt64();
+
+        staleCallbacks();
+        delayedWrite.SetException(new IOException("Previous transport closed."));
+        await Assert.ThrowsAsync<IOException>(() => old);
+        second.SendIncoming($"{{\"id\":{id},\"result\":{FullRateLimitsResult}}}");
+        Assert.Equal(96, (await current).RemainingPercent);
+        Assert.Equal(0, accountEvents);
+    }
+
+    [Fact]
     public async Task ReadAsync_ReconnectsAfterConnectionCloses()
     {
         var first = new FakeJsonLineConnection();
@@ -451,6 +732,7 @@ public sealed class CodexAppServerClientTests
 
         public event EventHandler<string>? LineReceived;
         public event EventHandler? Closed;
+        public Func<string, Task>? OnWrite { get; set; }
         public int StartCount { get; private set; }
 
         public Task StartAsync(CancellationToken cancellationToken)
@@ -459,8 +741,11 @@ public sealed class CodexAppServerClientTests
             return Task.CompletedTask;
         }
 
-        public Task WriteLineAsync(string line, CancellationToken cancellationToken) =>
-            _outgoing.Writer.WriteAsync(line, cancellationToken).AsTask();
+        public async Task WriteLineAsync(string line, CancellationToken cancellationToken)
+        {
+            await _outgoing.Writer.WriteAsync(line, cancellationToken);
+            if (OnWrite is not null) await OnWrite(line);
+        }
 
         public Task<string> ReadOutgoingAsync() =>
             _outgoing.Reader.ReadAsync().AsTask();
@@ -468,6 +753,17 @@ public sealed class CodexAppServerClientTests
         public void SendIncoming(string line) => LineReceived?.Invoke(this, line);
 
         public void Close() => Closed?.Invoke(this, EventArgs.Empty);
+
+        public Action CaptureCallbacks()
+        {
+            var closed = Closed;
+            var received = LineReceived;
+            return () =>
+            {
+                closed?.Invoke(this, EventArgs.Empty);
+                received?.Invoke(this, """{"method":"account/updated","params":{"authMode":null}}""");
+            };
+        }
 
         public ValueTask DisposeAsync()
         {

@@ -81,8 +81,6 @@ public sealed class DetailsForm : Form
 
     private const int CompactHeight = 242;
 
-    private const int ExpandedHeight = 276;
-
     private const int ChartHeight = 80;
 
     private const int ChartSlotHeight = 88;
@@ -109,12 +107,6 @@ public sealed class DetailsForm : Form
 
     private readonly Label _resetCaptionLabel;
 
-    private readonly Panel _expirySeparator;
-
-    private readonly Label _expiryCaptionLabel;
-
-    private readonly Label _expiryValueLabel;
-
     private readonly Label _footerLabel;
 
     private readonly RefreshButton _refreshButton;
@@ -136,8 +128,6 @@ public sealed class DetailsForm : Form
     private int _backgroundOverlayPercent;
 
     private bool _usesDwmRoundedCorners;
-
-    private bool _showsEstimatedExpiry;
 
     private bool _showsUsageChart;
 
@@ -225,18 +215,6 @@ public sealed class DetailsForm : Form
             Size = new Size(276, 80),
             Visible = false
         };
-        _expirySeparator = new Panel
-        {
-            BackColor = Color.FromArgb(209, 217, 228),
-            Location = new Point(18, 207),
-            Size = new Size(276, 1),
-            Visible = false
-        };
-        _expiryCaptionLabel = CreateLabel("预计到期", new Point(18, 216), new Size(72, 20), 8.5f, Color.FromArgb(75, 85, 99));
-        _expiryCaptionLabel.Visible = false;
-        _expiryValueLabel = CreateLabel(string.Empty, new Point(92, 215), new Size(202, 20), 9f, Color.FromArgb(23, 32, 51), FontStyle.Bold);
-        _expiryValueLabel.TextAlign = ContentAlignment.MiddleRight;
-        _expiryValueLabel.Visible = false;
         _usageChart = new HistoryChartControl
         {
             Location = new Point(18, 214),
@@ -255,11 +233,12 @@ public sealed class DetailsForm : Form
         {
             this.RefreshRequested?.Invoke(this, EventArgs.Empty);
         };
-        base.Controls.AddRange(new Control[16]
-        {
-            _titleLabel, _remainingLabel, _progressBar, _usedPanel, _windowPanel, _resetSeparator, _resetCaptionLabel, _resetValueLabel, _expirySeparator, _expiryCaptionLabel,
-            _expiryValueLabel, _secondaryWindowSummary, _usageChart, _quotaChart, _footerLabel, _refreshButton
-        });
+        base.Controls.AddRange(
+        [
+            _titleLabel, _remainingLabel, _progressBar, _usedPanel, _windowPanel,
+            _resetSeparator, _resetCaptionLabel, _resetValueLabel, _secondaryWindowSummary,
+            _usageChart, _quotaChart, _footerLabel, _refreshButton
+        ]);
         base.Deactivate += delegate
         {
             Hide();
@@ -309,6 +288,14 @@ public sealed class DetailsForm : Form
         }
     }
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData is not (Keys.F5 or (Keys.Control | Keys.R)))
+            return base.ProcessCmdKey(ref msg, keyData);
+        _refreshButton.PerformClick();
+        return true;
+    }
+
     public void SetRefreshEnabled(bool enabled)
     {
         _refreshButton.Enabled = enabled;
@@ -335,13 +322,10 @@ public sealed class DetailsForm : Form
         BackColor = _palette.Background;
         _titleLabel.ForeColor = _palette.SecondaryText;
         _resetCaptionLabel.ForeColor = _palette.SecondaryText;
-        _expiryCaptionLabel.ForeColor = _palette.SecondaryText;
         _resetValueLabel.ForeColor = _palette.PrimaryText;
-        _expiryValueLabel.ForeColor = _palette.PrimaryText;
         _footerLabel.ForeColor = GetFooterColor(_footerTone);
         _refreshButton.ForeColor = _palette.MutedText;
         _resetSeparator.BackColor = _palette.Border;
-        _expirySeparator.BackColor = _palette.Border;
         _usedPanel.ApplyTheme(theme);
         _windowPanel.ApplyTheme(theme);
         _progressBar.ApplyTheme(theme);
@@ -358,40 +342,24 @@ public sealed class DetailsForm : Form
         IReadOnlyList<QuotaHistorySample> quotaSamples,
         QuotaHistoryRange quotaRange,
         TimeZoneInfo timeZone,
-        string quotaWindowName = "额度")
+        string quotaWindowName = "额度",
+        double? rangeUsage = null)
     {
         ArgumentNullException.ThrowIfNull(quotaSamples, "quotaSamples");
         ArgumentNullException.ThrowIfNull(timeZone, "timeZone");
         ArgumentException.ThrowIfNullOrWhiteSpace(quotaWindowName);
-        int usageDays = usageRange switch
+        var usageDays = Dashboard.DashText.DayCount(usageRange);
+        var points = Dashboard.CloudReport.Create(usageHistory, usageRange).Days.Select(day =>
         {
-            UsageHistoryRange.Days7 => 7,
-            UsageHistoryRange.Days30 => 30,
-            UsageHistoryRange.Days90 => 90,
-            _ => throw new ArgumentOutOfRangeException("usageRange"),
-        };
-        IReadOnlyList<DailyTokenUsage> readOnlyList = usageHistory?.DailyUsage ?? Array.Empty<DailyTokenUsage>();
-        DateOnly? obj;
-        if (readOnlyList.Count <= 0)
-        {
-            obj = null;
-        }
-        else
-        {
-            obj = readOnlyList[readOnlyList.Count - 1].StartDate;
-        }
-        DateOnly? latestDate = obj;
-        Dictionary<DateOnly, long> dailyByDate = (from item in readOnlyList
-                                                  group item by item.StartDate).ToDictionary((IGrouping<DateOnly, DailyTokenUsage> group) => group.Key, (IGrouping<DateOnly, DailyTokenUsage> group) => group.Last().Tokens);
-        HistoryChartPoint[] points = ((!latestDate.HasValue) ? Array.Empty<HistoryChartPoint>() : (from dayOffset in Enumerable.Range(0, usageDays)
-                                                                                                   select latestDate.Value.AddDays(-usageDays + 1 + dayOffset)).Select(delegate (DateOnly date)
-                                                                                               {
-                                                                                                   DateTime dateTime = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
-                                                                                                   return new HistoryChartPoint(new DateTimeOffset(dateTime, timeZone.GetUtcOffset(dateTime)), dailyByDate.GetValueOrDefault(date, 0L));
-                                                                                               }).ToArray());
+            var date = day.StartDate.ToDateTime(TimeOnly.MinValue);
+            var offset = timeZone.GetUtcOffset(date);
+            var time = date == DateTime.MinValue && offset > TimeSpan.Zero
+                ? DateTimeOffset.MinValue : new DateTimeOffset(date, offset);
+            return new HistoryChartPoint(time, day.Tokens);
+        }).ToArray();
         _usageChart.SetData("Token 日用量", $"{usageDays}天", points, Color.FromArgb(59, 130, 246), percentageScale: false, FormatTokens, (DateTimeOffset timestamp) => TimeZoneInfo.ConvertTime(timestamp, timeZone).ToString("MM-dd"), "暂无历史数据", showLatestValue: false);
         HistoryChartPoint[] points2 = quotaSamples.Select((QuotaHistorySample sample) => new HistoryChartPoint(sample.ObservedAt, sample.UsedPercent)).ToArray();
-        _quotaChart.SetData($"{quotaWindowName}使用", GetQuotaRangeLabel(quotaRange), points2, Color.FromArgb(22, 163, 74), percentageScale: true, (double value) => $"{value:0}%", (DateTimeOffset timestamp) => TimeZoneInfo.ConvertTime(timestamp, timeZone).ToString("MM-dd HH:mm"), "等待本地采样", summaryValue: CalculateQuotaRangeUsagePercent(quotaSamples));
+        _quotaChart.SetData($"{quotaWindowName}使用", GetQuotaRangeLabel(quotaRange), points2, Color.FromArgb(22, 163, 74), percentageScale: true, (double value) => $"{value:0}%", (DateTimeOffset timestamp) => TimeZoneInfo.ConvertTime(timestamp, timeZone).ToString("MM-dd HH:mm"), "等待本地采样", summaryValue: rangeUsage ?? QuotaHistoryTrends.Create(quotaSamples).UsagePercent);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -432,7 +400,18 @@ public sealed class DetailsForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        DetailsCardChrome.DrawBorder(e.Graphics, base.ClientSize, base.DeviceDpi, _palette.Border);
+        if (!_usesDwmRoundedCorners)
+            DetailsCardChrome.DrawBorder(e.Graphics, base.ClientSize, base.DeviceDpi, _palette.Border);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+        }
+        base.OnFormClosing(e);
     }
 
     protected override void SetVisibleCore(bool value)
@@ -488,11 +467,6 @@ public sealed class DetailsForm : Form
             _secondaryWindowSummary.SetData(viewModel.SecondaryWindow);
         }
         _secondaryWindowSummary.Visible = _showsSecondaryWindow;
-        _showsEstimatedExpiry = viewModel.EstimatedExpiryText != null;
-        _expiryValueLabel.Text = viewModel.EstimatedExpiryText ?? string.Empty;
-        _expirySeparator.Visible = _showsEstimatedExpiry;
-        _expiryCaptionLabel.Visible = _showsEstimatedExpiry;
-        _expiryValueLabel.Visible = _showsEstimatedExpiry;
         LayoutDynamicContent();
         _footerLabel.Text = viewModel.FooterText;
         _footerTone = viewModel.FooterTone;
@@ -552,15 +526,6 @@ public sealed class DetailsForm : Form
         {
             contentTop += ChartSlotHeight;
             dynamicHeight += ChartSlotHeight;
-        }
-
-        _expirySeparator.Top = contentTop - 7;
-        _expiryCaptionLabel.Top = contentTop + 2;
-        _expiryValueLabel.Top = contentTop + 1;
-        if (_showsEstimatedExpiry)
-        {
-            contentTop += ExpandedHeight - CompactHeight;
-            dynamicHeight += ExpandedHeight - CompactHeight;
         }
 
         if (_showsUsageChart)
@@ -634,32 +599,6 @@ public sealed class DetailsForm : Form
             QuotaHistoryRange.Days30 => "30天",
             _ => throw new ArgumentOutOfRangeException("range"),
         };
-    }
-
-    private static double? CalculateQuotaRangeUsagePercent(
-        IReadOnlyList<QuotaHistorySample> samples)
-    {
-        var orderedSamples = samples
-            .Where(sample => sample.UsedPercent is >= 0 and <= 100)
-            .Select((sample, index) => (Sample: sample, Index: index))
-            .GroupBy(item => item.Sample.ObservedAt)
-            .Select(group => group.OrderBy(item => item.Index).Last().Sample)
-            .OrderBy(sample => sample.ObservedAt)
-            .ToArray();
-        if (orderedSamples.Length == 0)
-        {
-            return null;
-        }
-
-        double rangeUsage = 0;
-        for (var index = 1; index < orderedSamples.Length; index++)
-        {
-            var previous = orderedSamples[index - 1].UsedPercent;
-            var current = orderedSamples[index].UsedPercent;
-            rangeUsage += current >= previous ? current - previous : current;
-        }
-
-        return rangeUsage;
     }
 
     private static Label CreateLabel(string text, Point location, Size size, float fontSize, Color color, FontStyle fontStyle = FontStyle.Regular)

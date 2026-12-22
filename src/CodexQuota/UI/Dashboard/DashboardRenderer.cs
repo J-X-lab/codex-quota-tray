@@ -1,0 +1,114 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using CodexQuota.SystemIntegration;
+using static CodexQuota.UI.Dashboard.DashboardColors;
+
+namespace CodexQuota.UI.Dashboard;
+
+internal static partial class DashboardRenderer
+{
+    private const StringAlignment Center = StringAlignment.Center;
+    private const StringAlignment Right = StringAlignment.Far;
+    private static readonly Color Mint = Rgb(0x62E9BE);
+
+    internal static Bitmap Render(DashboardState s, DashboardLayout layout, ResolvedTheme theme,
+        float scale, Image? background = null, int overlay = 0, CoverPlacement? placement = null,
+        bool usingDefault = false)
+    {
+        var bitmap = new Bitmap((int)Math.Round(DashboardLayout.Width * scale),
+            (int)Math.Round(layout.Height * scale), PixelFormat.Format32bppPArgb);
+        try
+        {
+            using var graphics = Graphics.FromImage(bitmap);
+            var c = DashboardColors.For(theme);
+            graphics.Clear(c.Canvas);
+            using var d = new DashCanvas(graphics, c, scale);
+            Header(d, s);
+            var cover = CoverColors.For(theme, usingDefault && background != null);
+            Hero(d, layout.Hero, s.Page, background, overlay, placement ?? CoverPlacement.Center, cover);
+            switch (s.Page)
+            {
+                case DashPage.Overview: Overview(d, layout, s, cover); break;
+                case DashPage.Account: Account(d, layout, s, cover); break;
+                case DashPage.Device: Device(d, layout, s, cover); break;
+            }
+            foreach (var plot in layout.Plots) Chart(d, plot, s);
+            Footer(d, layout.Footer, s);
+            foreach (var target in layout.Targets)
+                DrawButton(d, target, s, false);
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+    }
+
+    private static void Header(DashCanvas d, DashboardState s)
+    {
+        d.Round(new(17, 13, 27, 27), 8, d.C.Dark ? Rgb(0x254039) : Rgb(0x153B38));
+        d.Line(Mint, 24, 22, 28, 26, 2);
+        d.Line(Mint, 28, 26, 24, 30, 2);
+        d.Line(Color.White, 31, 30, 37, 30, 2);
+        d.Label("Codex", 53, 8, 71, 34, 19, d.C.Primary, true, latin: true);
+        if (s.Snapshot?.Benefits?.PlanName is { } name)
+        {
+            var width = Math.Clamp(18 + name.Length * 7, 47, 110);
+            d.Round(new(119, 16, width, 21), 7, d.C.Soft);
+            d.Label(name, 119, 15, width, 21, 12, d.C.Text, true, Center, true);
+        }
+        d.Line(d.C.Line, 16, 87, 384, 87);
+    }
+
+    private static void Hero(DashCanvas d, Rectangle r, DashPage page, Image? image, int darkness,
+        CoverPlacement placement, CoverColors cover)
+    {
+        using var path = DetailsCardChrome.CreateRoundedPath(r, 16);
+        if (!cover.Daylight)
+        {
+            using var fill = new LinearGradientBrush(r, Rgb(0x112D33), Rgb(0x142332), 25f);
+            d.G.FillPath(fill, path);
+        }
+        if (image != null)
+        {
+            DrawCover(d, r, path, page, image, darkness, placement, cover);
+            return;
+        }
+        var saved = d.G.Save();
+        d.G.SetClip(path, CombineMode.Intersect);
+        using var orb = new GraphicsPath();
+        orb.AddEllipse(-60, 5, 335, 318);
+        using var shade = new PathGradientBrush(orb)
+        {
+            CenterColor = Color.FromArgb(79, 24, 155, 124),
+            SurroundColors = [Color.Transparent]
+        };
+        d.G.FillPath(shade, orb);
+        d.G.Restore(saved);
+    }
+
+    private static void Footer(DashCanvas d, Rectangle r, DashboardState s)
+    {
+        var tone = s.Status switch
+        {
+            ManualRefreshStatus.Failure => d.C.Danger,
+            ManualRefreshStatus.Success => d.C.Accent,
+            _ => d.C.Muted
+        };
+        var label = s.Status switch
+        {
+            ManualRefreshStatus.Failure when s.Snapshot is null => "刷新失败，请检查 Codex 登录",
+            ManualRefreshStatus.Failure => "刷新失败，已保留上次数据",
+            ManualRefreshStatus.Success when s.CloudUnavailable || s.CloudStale => "额度刷新成功  ·  日统计待同步",
+            ManualRefreshStatus.Success => $"刷新成功  ·  {s.Snapshot?.ObservedAt.LocalDateTime:HH:mm}",
+            ManualRefreshStatus.Refreshing => "正在刷新…",
+            _ when s.Page == DashPage.Device => s.DeviceState == LoadState.Loading ?
+                "正在读取本机统计…" : "本机记录  ·  含本机所有账号",
+            _ when s.Snapshot == null => "等待首次同步",
+            _ => $"更新于 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm}  ·  {DetailsViewModel.IntervalText(s.Interval)}自动刷新"
+        };
+        d.Dot(23, r.Y + 24, 3, s.Status == ManualRefreshStatus.Failure ? tone : s.Snapshot == null ? d.C.Muted : d.C.Quota);
+        d.Label(label, 34, r.Y + 5, 260, 38, 12, tone);
+    }
+}

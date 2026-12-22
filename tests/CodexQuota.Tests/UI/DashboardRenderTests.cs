@@ -1,0 +1,230 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using CodexQuota.Analytics;
+using CodexQuota.Domain;
+using CodexQuota.SystemIntegration;
+using CodexQuota.UI;
+using CodexQuota.UI.Dashboard;
+using static CodexQuota.Tests.UI.DashboardLayoutTests;
+
+namespace CodexQuota.Tests.UI;
+
+public class DashboardRenderTests
+{
+    internal static DashboardState Example(DashPage page, QuotaSnapshot? snapshot)
+    {
+        var days = new long[] { 32, 9, 24, 25, 3, 19, 44, 30, 0, 11, 32, 15, 46, 2, 37, 19, 24, 38, 3, 0, 37, 62, 26, 42, 14, 39, 24, 27, 17, 32 };
+        var daily = days.Select((d, i) => new DailyTokenUsage(new DateOnly(2026, 11, 22).AddDays(i), d * 158349)).ToArray();
+        var report = new AccountUsageHistory(daily, new(1254060124, 14635210, 12, 21, 7312));
+        var quota = snapshot?.SecondaryWindow == null
+            ? new int[] { 4, 4, 4, 5, 5, 7, 7, 7, 8, 9, 9, 11, 11, 11, 12, 13, 13, 14, 14, 14, 15, 16, 17, 17 }
+            : new int[] { 20, 30, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 4, 12, 20, 25, 25, 7, 19, 28 };
+        var samples = quota.Select((q, i) => new QuotaHistorySample(Now.AddHours(i - 23), q)).ToArray();
+        var trend = QuotaHistoryTrends.Create(samples);
+        var timeline = new UsageTimeline(LocalUsageRange.Hours24, Now, TimeZoneInfo.Local);
+        for (var i = 0; i < 24; i++)
+        {
+            var count = (int)days[i];
+            for (var j = 0; j < count / 3; j++)
+            {
+                var slot = (i + j * 3) % 10;
+                var (name, input, output) = slot switch
+                {
+                    < 5 => ("gpt-5.4", 5610, 1540),
+                    < 8 => ("gpt-5.3-codex", 4090, 1290),
+                    _ => ("gpt-5.4-mini", 3350, 890)
+                };
+                var t = new TokenTotals(input, input * (68 + i % 12) / 100, output, output * 45 / 100, input + output, 1);
+                timeline.Add(new(Guid.NewGuid(), Now.AddHours(i - 24).AddMinutes(2 * j), name, t));
+            }
+        }
+        var local = timeline.Build(false);
+        return (State(snapshot) with
+        {
+            Page = page,
+            Resets = trend.ResetCount,
+            SampleCount = samples.Length,
+            QuotaPlot = PlotSeries.Quota(trend, Now.AddHours(-24), Now)
+        }).WithCloud(report, UsageHistoryRange.Days30).WithLocal(local);
+    }
+
+    [Theory]
+    [InlineData(0, false, .85f)]
+    [InlineData(20, false, 1f)]
+    [InlineData(20, true, 1f)]
+    [InlineData(29, true, 1.5f)]
+    [InlineData(10, false, 2f)]
+    public void TokenInspectionUsesHeaderAndPreservesOtherColumns(int index, bool locked, float scale)
+    {
+        var demo = Pro with { UsedPercent = 35, RemainingPercent = 65, Benefits = new("Pro Lite", null, 1, Now.AddDays(4)) };
+        var points = Enumerable.Range(0, 30).Select(i => new DailyTokenUsage(
+            new DateOnly(2026, 11, 22).AddDays(i), i switch
+            {
+                10 => 0,
+                20 => 123_454_321,
+                21 => 765_430_000,
+                _ => (47 * i + 83L) % 301 * 1_000_000
+            })).ToArray();
+        var s = Example(DashPage.Overview, demo).WithCloud(new(points, new(null, null, null, null, null)), UsageHistoryRange.Days30)
+            with
+        { CloudStale = index == 29 };
+        var series = s.QuotaPlot.Points.Select(p => p with { Value = p.Value + 18 }).ToArray();
+        s = s with { QuotaPlot = s.QuotaPlot with { Points = series, Minimum = 20, Maximum = 37 } };
+        var map = DashboardLayout.Build(s);
+        var plot = map.Plots.Single(p => p.Kind == PlotKind.Account);
+        using var scene = BackgroundSettingsService.LoadDefaultCover(daylight: false);
+        using var baseline = DashboardRenderer.Render(s, map, ResolvedTheme.Dark, scale, scene,
+            BackgroundSettingsService.DefaultOverlayPercent);
+        if (index == 20 && !locked)
+        {
+            Save(baseline, "Default-Overview");
+            using var morning = BackgroundSettingsService.LoadDefaultCover(daylight: true);
+            using var light = DashboardRenderer.Render(s, map, ResolvedTheme.Light, scale, morning,
+                BackgroundSettingsService.DefaultOverlayPercent, usingDefault: true);
+            Save(light, "Default-Overview-Light");
+            Assert.True(light.GetPixel(28, 130).GetBrightness() > baseline.GetPixel(28, 130).GetBrightness() + .3);
+        }
+        using var view = (Bitmap)baseline.Clone();
+        using (var graphics = Graphics.FromImage(view))
+        using (var d = new DashCanvas(graphics, DashboardColors.DarkTheme, scale))
+            DashboardRenderer.Overlay(d, map, s, null, null, new(plot.Kind, index, locked), 0);
+        Save(view, $"Token-{(locked ? "locked" : "hover")}-{index}");
+        var r = plot.Bounds;
+        var x = r.Left + r.Width * s.CloudPlot.Points[index].Position;
+        Assert.True(Changes(new(29, plot.Card.Top + 4, 184, 36)) > 50);
+        Assert.True(Changes(new((int)x - 4, r.Top, 8, r.Height)) > 3);
+        Assert.Equal(0, Changes(Rectangle.FromLTRB(r.Left, r.Top, (int)x - 6, r.Bottom)));
+        Assert.Equal(0, Changes(Rectangle.FromLTRB((int)x + 6, r.Top, r.Right, r.Bottom)));
+        Assert.Equal(0, Changes(new(217, plot.Card.Top + 4, 154, 34)));
+
+        int Changes(Rectangle area)
+        {
+            var count = 0;
+            for (var px = (int)(area.Left * scale); px < (int)(area.Right * scale); px++)
+                for (var py = (int)(area.Top * scale); py < (int)(area.Bottom * scale); py++)
+                    if (baseline.GetPixel(px, py) != view.GetPixel(px, py)) count++;
+            return count;
+        }
+    }
+
+    [Fact]
+    public void PreviewUsesTheActualRendererForLightDarkAndFilteredModel()
+    {
+        var demo = Plus with { Benefits = new("Plus", null, 1, Now.AddDays(2)) };
+        var overview = Example(DashPage.Overview, demo);
+        var account = Example(DashPage.Account, demo);
+        var device = Example(DashPage.Device, demo);
+        var layout = DashboardLayout.Build(overview);
+        const int padding = 24;
+        var width = DashboardLayout.Width;
+        var height = layout.Height;
+        using var canvas = new Bitmap(3 * width + 4 * padding, height + 2 * padding);
+        using var g = Graphics.FromImage(canvas);
+        g.Clear(Color.FromArgb(222, 230, 236));
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var pages = new[] { overview, account, device };
+        for (var i = 0; i < pages.Length; i++)
+        {
+            var s = pages[i];
+            var map = DashboardLayout.Build(s);
+            var offset = padding + i * (width + padding);
+            var r = new Rectangle(offset, padding, width, height);
+            using var view = DashboardRenderer.Render(s, map, i == 1 ? ResolvedTheme.Light : ResolvedTheme.Dark, 1f);
+            Assert.Equal(r.Size, view.Size);
+            for (int j = 8; j > 0; j--)
+            {
+                var shadow = Rectangle.Inflate(r, j, j);
+                shadow.Offset(0, 4);
+                using var shadowPath = DetailsCardChrome.CreateRoundedPath(shadow, 12 + j);
+                using var shade = new SolidBrush(Color.FromArgb(4, 34, 53, 68));
+                g.FillPath(shade, shadowPath);
+            }
+            using var path = DetailsCardChrome.CreateRoundedPath(r, 12f);
+            using var brush = new TextureBrush(view);
+            brush.TranslateTransform(offset, padding);
+            g.FillPath(brush, path);
+            Assert.Equal(view.GetPixel(110, 130), canvas.GetPixel(offset + 110, padding + 130));
+            Save(view, $"Page-{s.Page}");
+        }
+        Save(canvas, "CodexQuota-v2");
+        var filtered = device.Filter(device.Device!.Models[1]);
+        using var drilldown = DashboardRenderer.Render(filtered, DashboardLayout.Build(filtered), ResolvedTheme.Light, 1.5f);
+        Save(drilldown, "Selected-model");
+        Assert.True(filtered.LocalPlot.Maximum < device.LocalPlot.Maximum);
+    }
+
+    [Fact]
+    public void ProbesRemainInsideChartsWithoutCoveringTheirButtons()
+    {
+        foreach (var page in Enum.GetValues<DashPage>())
+        {
+            var s = Example(page, Plus);
+            var map = DashboardLayout.Build(s);
+            using var view = DashboardRenderer.Render(s, map, ResolvedTheme.Light, 1f);
+            using var graphics = Graphics.FromImage(view);
+            using var d = new DashCanvas(graphics, DashboardColors.LightTheme, 1);
+            foreach (var plot in map.Plots)
+            {
+                var r = plot.Bounds;
+                var box = DashboardRenderer.ProbeBounds(plot);
+                Assert.False(box.IntersectsWith(r));
+                Assert.True(((RectangleF)plot.Card).Contains(box));
+                Assert.DoesNotContain(map.Targets, t => box.IntersectsWith(t.Bounds));
+                var last = s.Series(plot.Kind).Points.Count - 1;
+                DashboardRenderer.Overlay(d, map, s, DashAction.Pin, DashAction.Theme, new(plot.Kind, last, true), 0);
+            }
+            Save(view, $"Inspected-{page}");
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false, 1f)]
+    [InlineData(false, true, 1.5f)]
+    [InlineData(true, false, 1f)]
+    [InlineData(true, true, 2f)]
+    public void RenderScreensAndVerifyInk(bool dark, bool dual, float scale)
+    {
+        var theme = dark ? ResolvedTheme.Dark : ResolvedTheme.Light;
+        foreach (var page in Enum.GetValues<DashPage>())
+        {
+            var s = Example(page, dual ? Plus : Pro);
+            using var image = DashboardRenderer.Render(s, DashboardLayout.Build(s), theme, scale);
+            Assert.Equal((int)(400 * scale), image.Width);
+            var distinct = new HashSet<int>();
+            for (int i = 0; i < image.Width; i += 4)
+                for (int j = 0; j < image.Height; j += 4)
+                    distinct.Add(image.GetPixel(i, j).ToArgb());
+            Assert.True(distinct.Count > 80);
+            foreach (var plot in DashboardLayout.Build(s).Plots)
+            {
+                for (int y = (int)((plot.Card.Top + 12) * scale);
+                     y < (int)((plot.Card.Bottom - 12) * scale); y++)
+                {
+                    Assert.Equal(image.GetPixel(0, y), image.GetPixel(image.Width - 2, y));
+                }
+            }
+            Save(image, $"{page}-{theme}-{(dual ? "plus" : "pro")}");
+        }
+    }
+
+    [Fact]
+    public void LoadingFailureAndEmptyViewsRenderAtReducedScale()
+    {
+        foreach (var page in Enum.GetValues<DashPage>())
+            foreach (var load in Enum.GetValues<LoadState>())
+            {
+                var s = State(null) with { Page = page, DeviceState = load, CloudPending = load == LoadState.Loading };
+                using var image = DashboardRenderer.Render(s, DashboardLayout.Build(s), ResolvedTheme.Light, .85f);
+                Assert.Equal(340, image.Width);
+                if (load == LoadState.Idle) Save(image, $"Empty-{page}");
+            }
+    }
+
+    internal static void Save(Bitmap image, string file)
+    {
+        var output = Environment.GetEnvironmentVariable("QUOTA_TEST_PREVIEWS");
+        if (string.IsNullOrWhiteSpace(output)) return;
+        Directory.CreateDirectory(output);
+        image.Save(Path.Combine(output, file + ".png"), ImageFormat.Png);
+    }
+}

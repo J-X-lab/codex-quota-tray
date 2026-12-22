@@ -1,0 +1,103 @@
+using CodexQuota.Analytics;
+using CodexQuota.Domain;
+using CodexQuota.SystemIntegration;
+
+namespace CodexQuota.UI.Dashboard;
+
+internal enum DashPage { Overview, Account, Device }
+internal enum DashAction
+{
+    Overview, Account, Device, Refresh, Pin, Close, Theme, SignIn,
+    FiveHours, Weekly, QuotaHour, QuotaSix, QuotaDay, QuotaWeek, QuotaMonth, QuotaWork,
+    CloudWeek, CloudMonth, CloudQuarter,
+    LocalHour, LocalSix, LocalDay, LocalWeek, LocalMonth, LocalRetry, PreviousModels, NextModels, ModelFirst, ModelSecond, ModelThird
+}
+
+internal enum PlotKind { Quota, Account, Device }
+internal enum LoadState { Idle, Loading, Loaded, Failed }
+
+internal sealed record DashboardState
+{
+    internal static DashboardState Initial => new();
+    internal DateTimeOffset Now { get; init; } = DateTimeOffset.Now;
+    internal QuotaSnapshot? Snapshot { get; init; }
+    internal bool ShowQuota { get; init; } = true;
+    internal bool ShowCloud { get; init; } = true;
+    internal DashPage Page { get; init; }
+    internal bool Pinned { get; init; }
+    internal bool Refreshing { get; init; }
+    internal bool Refreshable { get; init; } = true;
+    internal ManualRefreshStatus Status { get; init; }
+    internal TimeSpan Interval { get; init; } = TimeSpan.FromMinutes(1);
+    internal QuotaHistoryWindowMode Window { get; init; } = QuotaHistoryWindowMode.FiveHour;
+    internal QuotaHistoryRange QuotaRange { get; init; } = QuotaHistoryRange.Hours24;
+    internal UsageHistoryRange CloudRange { get; init; } = UsageHistoryRange.Days30;
+    internal LocalUsageRange LocalRange { get; init; } = LocalUsageRange.Hours24;
+    internal LoadState DeviceState { get; init; }
+    internal LocalUsageReport? Device { get; init; }
+    internal ModelUsage? SelectedModel { get; init; }
+    internal int ModelOffset { get; init; }
+    internal AccountUsageSummary? Summary { get; init; }
+    internal CloudReport Cloud { get; init; } = CloudReport.Create(null, UsageHistoryRange.Days30);
+    internal bool CloudPending { get; init; }
+    internal bool CloudUnavailable { get; init; }
+    internal bool CloudStale { get; init; }
+    internal int SampleCount { get; init; }
+    internal int Resets { get; init; }
+    internal PlotSeries QuotaPlot { get; init; } = PlotSeries.Empty;
+    internal PlotSeries CloudPlot { get; init; } = PlotSeries.Empty;
+    internal PlotSeries LocalPlot { get; init; } = PlotSeries.Empty;
+    internal QuotaHistoryWindowSelection Selection => QuotaHistoryWindowSelector.Resolve(Snapshot, Window);
+    internal bool HasVoucher => Snapshot?.Benefits is { ResetCount: > 0 } info &&
+        (info.NextResetExpiry is null || info.NextResetExpiry > Now);
+    internal bool ExpiredBatch => Snapshot?.Benefits is { ResetCount: > 1, NextResetExpiry: { } expiry } && expiry <= Now;
+    internal bool HasExtras => ExpiredBatch || HasVoucher || Snapshot?.Benefits?.CreditBalance > 0;
+    internal bool ShowModelPages => Device?.Models.Count > 3;
+    internal PlotSeries Series(PlotKind kind) => kind switch
+    {
+        PlotKind.Quota => QuotaPlot,
+        PlotKind.Account => CloudPlot,
+        _ => LocalPlot
+    };
+
+    internal DashboardState WithCloud(AccountUsageHistory? history, UsageHistoryRange range)
+    {
+        var cloud = CloudReport.Create(history, range);
+        return this with
+        {
+            CloudRange = range,
+            Summary = history?.Summary,
+            Cloud = cloud,
+            CloudPlot = PlotSeries.Daily(cloud)
+        };
+    }
+
+    internal DashboardState WithLocal(LocalUsageReport report)
+    {
+        var offset = Math.Clamp(ModelOffset, 0, Math.Max(0, (report.Models.Count - 1) / 3 * 3));
+        ModelUsage? selection = null;
+        if (SelectedModel != null)
+        {
+            for (var i = 0; i < report.Models.Count; i++)
+            {
+                if (report.Models[i].Model != SelectedModel.Model) continue;
+                selection = report.Models[i];
+                offset = i / 3 * 3;
+                break;
+            }
+        }
+        return (this with
+        {
+            Device = report,
+            DeviceState = LoadState.Loaded,
+            LocalRange = report.Range,
+            ModelOffset = offset
+        }).Filter(selection);
+    }
+
+    internal DashboardState Filter(ModelUsage? model) => this with
+    {
+        SelectedModel = model,
+        LocalPlot = Device is null ? PlotSeries.Empty : PlotSeries.Local(model is null ? Device : Device.ForModel(model))
+    };
+}

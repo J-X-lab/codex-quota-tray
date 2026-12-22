@@ -25,6 +25,7 @@ public sealed class AppSettingsService
     public AppThemeMode ThemeMode { get; private set; }
 
     public bool ShowUsageHistory { get; private set; }
+    public bool ClassicLayout { get; private set; }
 
     public UsageHistoryRange UsageRange { get; private set; }
 
@@ -41,6 +42,7 @@ public sealed class AppSettingsService
         RefreshInterval = ReadRefreshInterval();
         ThemeMode = ReadEnum("ThemeMode", AppThemeMode.FollowSystem);
         ShowUsageHistory = ReadBoolean("ShowUsageHistory", defaultValue: true);
+        ClassicLayout = ReadBoolean("ClassicLayout", defaultValue: false);
         UsageRange = ReadEnum("UsageRange", UsageHistoryRange.Days30);
         ShowQuotaHistory = ReadBoolean("ShowQuotaHistory", defaultValue: true);
         QuotaRange = ReadEnum("QuotaRange", QuotaHistoryRange.Hours24);
@@ -69,6 +71,12 @@ public sealed class AppSettingsService
     {
         WriteBoolean("ShowUsageHistory", value);
         ShowUsageHistory = value;
+    }
+
+    public void SetClassicLayout(bool value)
+    {
+        WriteBoolean("ClassicLayout", value);
+        ClassicLayout = value;
     }
 
     public void SetUsageRange(UsageHistoryRange value)

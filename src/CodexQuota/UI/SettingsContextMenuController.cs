@@ -109,8 +109,10 @@ internal sealed class SettingsContextMenuController : IDisposable
         }
     }
 
+    // Keyboard navigation never enters the menu with the pointer.
+    // Arm dismissal only when the pointer actually leaves.
     private void OnDropDownOpened(object? sender, EventArgs eventArgs) =>
-        RestartDismissTimer();
+        _dismissTimer.Stop();
 
     private void OnDropDownClosed(object? sender, ToolStripDropDownClosedEventArgs eventArgs)
     {
