@@ -2,21 +2,33 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using CodexQuota.Analytics;
 using CodexQuota.Domain;
+using CodexQuota.SystemIntegration;
 
 namespace CodexQuota.UI.Dashboard;
 
 internal sealed partial class DashboardForm
 {
     private const int ThemeDurationMs = 520;
+    private readonly System.Diagnostics.Stopwatch _flight = new();
     private float? _themeStart;
+    private bool Flying => _flight.IsRunning && _flight.ElapsedMilliseconds < ValleyScene.FlightMs;
+
+    private void StartFlight()
+    {
+        _flight.Reset();
+        if (Visible && _valley && _animate && _placement == CoverPlacement.Center &&
+            ValleyScene.Hour(State.Now) is >= 5.5 and <= 18.75)
+            _flight.Start();
+    }
+
     private float ThemeProgress => Math.Min(1, _themeStart.GetValueOrDefault() +
         _blend.ElapsedMilliseconds / (float)ThemeDurationMs);
 
     private void ScheduleAnimation()
     {
         if (!Visible || IsDisposed || Disposing) return;
-        _timer.Interval = _opening || _outgoing != null ? 15 : 33;
-        _timer.Enabled = _opening || _outgoing != null || _animate && State.Refreshing;
+        _timer.Interval = _opening || _outgoing != null ? 15 : State.Refreshing ? 33 : 50;
+        _timer.Enabled = _opening || _outgoing != null || _animate && State.Refreshing || Flying;
     }
 
     private void TickAnimation()
@@ -35,6 +47,13 @@ internal sealed partial class DashboardForm
             Invalidate();
         }
         if (State.Refreshing) Invalidate(ToClient(LayoutMap.Footer));
+        if (_flight.IsRunning)
+        {
+            var band = LayoutMap.Hero;
+            band.Height = 29;
+            Invalidate(ToClient(band));
+            if (!Flying) _flight.Reset();
+        }
         ScheduleAnimation();
     }
 

@@ -244,7 +244,8 @@ public sealed partial class TrayApplicationContext : ApplicationContext
     {
         if (_panel == null) return;
         using var image = _backgroundSettingsService.LoadImage();
-        Dashboard?.ApplyBackground(image, _backgroundSettingsService.CoverDarkness, _backgroundSettingsService.Placement);
+        Dashboard?.ApplyBackground(image, _backgroundSettingsService.CoverDarkness,
+            _backgroundSettingsService.Placement, _settings.DynamicCover);
         Classic?.ApplyBackground(image, _backgroundSettingsService.OverlayPercent);
     }
 

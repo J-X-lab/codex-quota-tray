@@ -10,6 +10,7 @@ namespace CodexQuota.UI;
 public sealed class BackgroundSettingsForm : Form
 {
     private readonly BackgroundSettingsService _service;
+    private readonly bool _valley;
 
     private readonly BackgroundPreviewPanel _previewPanel;
 
@@ -28,18 +29,19 @@ public sealed class BackgroundSettingsForm : Form
     private static string OverlayLabel(bool classic, ResolvedTheme theme) =>
         !classic ? "封面暗度" : theme == ResolvedTheme.Dark ? "黑色蒙层" : "白色蒙层";
 
-    private static string DefaultLabel(ResolvedTheme theme, bool unavailable = false)
+    private string DefaultLabel(ResolvedTheme theme, bool unavailable = false)
     {
-        var name = theme == ResolvedTheme.Light ? "晨光山景" : "落日山景";
+        var name = _valley ? "暮光山谷" : theme == ResolvedTheme.Light ? "晨光山景" : "落日山景";
         return unavailable ? $"原图不可用，显示{name}" : $"默认背景：{name}";
     }
 
     public BackgroundSettingsForm(BackgroundSettingsService service, ResolvedTheme theme = ResolvedTheme.Light,
-        bool classicLayout = false, bool dualWindow = false)
+        bool classicLayout = false, bool dualWindow = false, bool dynamicCover = false)
     {
         ArgumentNullException.ThrowIfNull(service);
         SuspendLayout();
         _service = service;
+        _valley = !classicLayout && dynamicCover;
         _overlayLabel = OverlayLabel(classicLayout, theme);
         var initialValue = classicLayout ? service.OverlayPercent : service.CoverDarkness;
         var card = DashboardLayout.OverviewSize(dualWindow);
@@ -47,8 +49,9 @@ public sealed class BackgroundSettingsForm : Form
         var height = classicLayout ? 150 : card.Height + 12;
         var row = height + 56;
         var actionsY = row + (classicLayout ? 114 : 153);
-        var daylight = theme == ResolvedTheme.Light;
-        _previewImage = service.LoadForLayout(classicLayout, daylight, out var usingDefault);
+        _previewImage = service.LoadImage();
+        var usingDefault = !classicLayout && _previewImage == null;
+        if (usingDefault) _previewImage = DefaultImage(theme, dualWindow);
         ConfigureWindow(classicLayout, new(width + 36, actionsY + 46));
         var status = usingDefault ? DefaultLabel(theme, service.HasImage) :
             _previewImage != null ? "当前背景：自选图片" :
@@ -61,6 +64,7 @@ public sealed class BackgroundSettingsForm : Form
             OverlayPercent = initialValue,
             Theme = theme,
             Classic = classicLayout,
+            Valley = _valley,
             Dual = dualWindow,
             AccessibleName = classicLayout ? "背景预览" : "封面预览",
             AccessibleDescription = classicLayout ? "" : "拖动图片调整位置，滚轮缩放。方向键微调，按住 Shift 快速移动。",
@@ -83,13 +87,17 @@ public sealed class BackgroundSettingsForm : Form
         ResumeLayout(true);
     }
 
+    private Bitmap DefaultImage(ResolvedTheme theme, bool dual) => _valley
+        ? ValleyScene.Render(DateTimeOffset.Now, dual)
+        : BackgroundSettingsService.LoadDefaultCover(theme == ResolvedTheme.Light);
+
     internal void ApplyTheme(ResolvedTheme theme)
     {
         if (IsDisposed || Disposing || theme == _previewPanel.Theme) return;
         _previewPanel.Theme = theme;
-        if (_previewPanel.UsingDefault)
+        if (_previewPanel.UsingDefault && !_valley)
         {
-            var next = BackgroundSettingsService.LoadDefaultCover(theme == ResolvedTheme.Light);
+            var next = DefaultImage(theme, _previewPanel.Dual);
             ReplacePreviewImage(next, _change, _previewPanel.Placement);
             _imageStatusLabel.Text = DefaultLabel(theme, _change == BackgroundChange.Keep && _service.HasImage);
         }
@@ -229,7 +237,7 @@ public sealed class BackgroundSettingsForm : Form
     private void ClearImage(object? sender, EventArgs eventArgs)
     {
         var classic = _previewPanel.Classic;
-        var picture = classic ? null : BackgroundSettingsService.LoadDefaultCover(_previewPanel.Theme == ResolvedTheme.Light);
+        var picture = classic ? null : DefaultImage(_previewPanel.Theme, _previewPanel.Dual);
         ReplacePreviewImage(picture, BackgroundChange.RestoreDefault);
         _overlayTrackBar.Value = classic ? _service.OverlayPercent : _service.CoverDarkness;
         _imageStatusLabel.Text = classic ? "当前背景：未设置" : DefaultLabel(_previewPanel.Theme);

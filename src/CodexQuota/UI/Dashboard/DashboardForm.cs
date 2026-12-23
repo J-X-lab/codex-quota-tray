@@ -16,6 +16,9 @@ internal sealed partial class DashboardForm : Form
     private Bitmap? _defaultCover;
     private Bitmap? _alternateCover;
     private bool _loadingAlternateCover;
+    private bool _valley;
+    private long _valleyMinute;
+    private bool _valleyDual;
     private int _overlay;
     private CoverPlacement _placement = CoverPlacement.Center;
     private ResolvedTheme _theme;
@@ -93,6 +96,7 @@ internal sealed partial class DashboardForm : Form
             Show();
             if (!Visible) return;
             _clock.Start();
+            StartFlight();
             if (State.Page == DashPage.Device) LoadDevice(State.LocalRange);
             ScheduleAnimation();
         }
@@ -104,6 +108,7 @@ internal sealed partial class DashboardForm : Form
         if (IsDisposed || Disposing) return;
         var next = update(State);
         if (next == State) return;
+        var newMinute = State.Now.ToUnixTimeSeconds() / 60 != next.Now.ToUnixTimeSeconds() / 60;
         var changedPage = State.Page != next.Page;
         if (changedPage)
         {
@@ -123,6 +128,7 @@ internal sealed partial class DashboardForm : Form
             nextLayout.Height == LayoutMap.Height;
         State = next;
         LayoutMap = nextLayout;
+        if (newMinute && !Flying) StartFlight();
         UpdateDescription();
         if (blend)
         {
@@ -141,7 +147,7 @@ internal sealed partial class DashboardForm : Form
         if (_theme == theme) return;
         BeginThemeTransition();
         _theme = theme;
-        (_defaultCover, _alternateCover) = (_alternateCover, _defaultCover);
+        if (!_valley) (_defaultCover, _alternateCover) = (_alternateCover, _defaultCover);
         if (!Visible) ReleaseAlternateCover();
         Dirty();
         ScheduleAnimation();
@@ -150,13 +156,13 @@ internal sealed partial class DashboardForm : Form
     // Start decoding only when the user approaches the switch. Never wait for a worker on the UI thread.
     private async void WarmAlternateCover()
     {
-        if (!Visible || _wallpaper != null || _alternateCover != null || _loadingAlternateCover) return;
+        if (!Visible || _valley || _wallpaper != null || _alternateCover != null || _loadingAlternateCover) return;
         var current = _theme;
         _loadingAlternateCover = true;
         try
         {
             var cover = await Task.Run(() => BackgroundSettingsService.LoadDefaultCover(current == ResolvedTheme.Dark));
-            if (IsDisposed || Disposing || !Visible || _wallpaper != null || _theme != current || _alternateCover != null)
+            if (IsDisposed || Disposing || !Visible || _valley || _wallpaper != null || _theme != current || _alternateCover != null)
                 cover.Dispose();
             else
                 _alternateCover = cover;
@@ -175,18 +181,38 @@ internal sealed partial class DashboardForm : Form
         _alternateCover = null;
     }
 
-    internal void ApplyBackground(Image? wallpaper, int overlay, CoverPlacement placement)
+    internal void ApplyBackground(Image? wallpaper, int overlay, CoverPlacement placement, bool dynamicCover = false)
     {
         var next = wallpaper == null ? null : new Bitmap(wallpaper);
         EndTransition();
         _wallpaper?.Dispose();
         _wallpaper = next;
+        _valley = dynamicCover && next == null;
         _defaultCover?.Dispose();
         _defaultCover = null;
         ReleaseAlternateCover();
         _overlay = overlay;
         _placement = placement;
         Dirty();
+        StartFlight();
+        ScheduleAnimation();
+    }
+
+    private Image CurrentCover()
+    {
+        if (_wallpaper != null) return _wallpaper;
+        if (!_valley) return _defaultCover ??= BackgroundSettingsService.LoadDefaultCover(_theme == ResolvedTheme.Light);
+        var minute = State.Now.ToUnixTimeSeconds() / 60;
+        var dual = State.Page == DashPage.Overview && State.Snapshot?.SecondaryWindow != null;
+        if (_defaultCover == null || _valleyMinute != minute || _valleyDual != dual)
+        {
+            var frame = ValleyScene.Render(State.Now, dual);
+            _defaultCover?.Dispose();
+            _defaultCover = frame;
+            _valleyMinute = minute;
+            _valleyDual = dual;
+        }
+        return _defaultCover;
     }
 
     internal void DismissIfUnpinned()
@@ -247,15 +273,15 @@ internal sealed partial class DashboardForm : Form
         if (_fit.Scale <= 0) return;
         if (_layer == null)
         {
-            // Decode on first use. Reuse both themes during rapid toggles while the panel is open.
-            var background = _wallpaper ?? (_defaultCover ??= BackgroundSettingsService.LoadDefaultCover(_theme == ResolvedTheme.Light));
-            _layer = DashboardRenderer.Render(State, LayoutMap, _theme, _fit.Scale, background, _overlay, _placement,
-                usingDefault: _wallpaper == null);
+            _layer = DashboardRenderer.Render(State, LayoutMap, _theme, _fit.Scale, CurrentCover(), _overlay, _placement,
+                usingDefault: _wallpaper == null, valley: _valley);
             RasterCount++;
         }
         e.Graphics.DrawImageUnscaled(_layer, 0, 0);
         var night = DrawTransition(e.Graphics);
         using var d = new DashCanvas(e.Graphics, DashboardColors.For(_theme), _fit.Scale);
+        if (_outgoing == null && Flying)
+            ValleyScene.DrawBirds(d.G, LayoutMap.Hero, _flight.Elapsed.TotalMilliseconds / ValleyScene.FlightMs);
         if (night.HasValue) DayNightSwitch.Draw(d, night.Value);
         DashboardRenderer.Overlay(d, LayoutMap, State, _hover, FocusAction, Probe,
             _animate && State.Refreshing ? Environment.TickCount64 % 960 * .375f : 0);
@@ -271,6 +297,7 @@ internal sealed partial class DashboardForm : Form
             _timer.Stop();
             _opening = false;
             _motion.Reset();
+            _flight.Reset();
             EndTransition();
             ReleaseAlternateCover();
             CancelDevice();

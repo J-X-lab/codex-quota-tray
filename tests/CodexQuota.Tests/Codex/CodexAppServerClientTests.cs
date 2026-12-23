@@ -229,6 +229,47 @@ public sealed class CodexAppServerClientTests
     }
 
     [Fact]
+    public async Task ReadAsync_KeepsOnlyConfirmedVoucherExpiryAcrossIncompleteReads()
+    {
+        var connection = new FakeJsonLineConnection();
+        await using var client = CreateClient(() => connection);
+        await InitializeAsync(client, connection);
+        Task<QuotaSnapshot> Read(string? account, int count, int? hours = null) =>
+            CompleteReadAsync(client, connection, JsonSerializer.Serialize(new
+            {
+                accountId = account,
+                rateLimits = new
+                {
+                    primary = new { usedPercent = hours.HasValue ? 20 : 23 },
+                    planType = hours.HasValue ? "plus" : null
+                },
+                rateLimitResetCredits = new
+                {
+                    availableCount = count,
+                    credits = hours is int h
+                        ? new[] { new { status = "available", expiresAt = Now.AddHours(h).ToUnixTimeSeconds() } }
+                        : null
+                }
+            }));
+
+        Assert.Null((await Read("A", 1)).Benefits!.NextResetExpiry);
+        await Read("A", 1, 4);
+        var partial = await Read("A", 1);
+        Assert.Equal(23, partial.UsedPercent);
+        Assert.Equal(new QuotaBenefits(null, null, 1, Now.AddHours(4)), partial.Benefits);
+        Assert.Equal(Now.AddHours(4), (await Read("A", 1)).Benefits!.NextResetExpiry);
+        Assert.Equal(Now.AddHours(6), (await Read("A", 1, 6)).Benefits!.NextResetExpiry);
+        Assert.Null((await Read("A", 2)).Benefits!.NextResetExpiry);
+        await Read("A", 1, 4);
+        Assert.Null((await Read("B", 1)).Benefits!.NextResetExpiry);
+        await Read("B", 1, 4);
+        Assert.Null((await Read(null, 1)).Benefits!.NextResetExpiry);
+        await Read("B", 1, 4);
+        connection.SendIncoming("""{"method":"account/updated","params":{"authMode":"chatgpt"}}""");
+        Assert.Null((await Read("B", 1)).Benefits!.NextResetExpiry);
+    }
+
+    [Fact]
     public async Task ReadAsync_PlusReturnsFiveHourPrimaryAndWeeklySecondary()
     {
         var connection = new FakeJsonLineConnection();

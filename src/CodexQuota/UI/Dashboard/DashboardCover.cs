@@ -7,7 +7,8 @@ namespace CodexQuota.UI.Dashboard;
 internal static partial class DashboardRenderer
 {
     internal static void DrawCoverPreview(Graphics graphics, Rectangle bounds, ResolvedTheme theme,
-        Image? image, int darkness, bool dual, CoverPlacement? placement = null, bool usingDefault = false)
+        Image? image, int darkness, bool dual, CoverPlacement? placement = null, bool usingDefault = false,
+        bool valley = false)
     {
         var now = DateTimeOffset.Now;
         var sample = DashboardState.Initial with
@@ -26,7 +27,7 @@ internal static partial class DashboardRenderer
         if (scale <= 0) return;
         using var d = new DashCanvas(graphics, For(theme), scale);
         d.G.TranslateTransform(frame.Bounds.Left / scale - r.Left, frame.Bounds.Top / scale - r.Top);
-        var cover = CoverColors.For(theme, usingDefault && image != null);
+        var cover = CoverColors.For(theme, usingDefault && image != null, valley);
         Hero(d, r, sample.Page, image, darkness, placement ?? CoverPlacement.Center, cover);
         Overview(d, layout, sample, cover);
     }
@@ -37,12 +38,19 @@ internal static partial class DashboardRenderer
     {
         using var photo = new TextureBrush(image, WrapMode.TileFlipXY);
         var crop = CoverCrop.Source(image.Size, r.Size, ArtworkPosition(page, placement, cover));
+        if (cover.IsValley && page != DashPage.Overview && placement == CoverPlacement.Center)
+            crop.Y = 0;
         var scale = r.Width / crop.Width;
         photo.TranslateTransform(r.X - crop.X * scale, r.Y - crop.Y * scale);
         photo.ScaleTransform(scale, scale);
         d.G.FillPath(photo, path);
 
         var strength = Math.Clamp(darkness, 0, 100) / 100f;
+        if (cover.IsValley && page == DashPage.Overview)
+        {
+            ValleyScene.Shade(d.G, r, path, strength);
+            return;
+        }
         if (cover.Daylight)
         {
             // Fade the daylight artwork towards white at low darkness. Leave its sunrise visible.

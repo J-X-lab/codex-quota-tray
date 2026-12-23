@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>CodexQuota</AssemblyName>
     <Version>2.0.0</Version>
-    <Version Condition="'$(QuotaPreview)' == 'true'">2.0.0-preview.8</Version>
+    <Version Condition="'$(QuotaPreview)' == 'true'">2.0.0-preview.9</Version>
     <QuotaReleaseRepository Condition="'$(QuotaReleaseRepository)' == ''">J-X-lab/codex-quota-tray</QuotaReleaseRepository>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <DefineConstants Condition="'$(QuotaPreview)' == 'true'">$(DefineConstants);QUOTA_PREVIEW</DefineConstants>
@@ -25,5 +25,6 @@
     <AssemblyMetadata Include="QuotaReleaseRepository" Value="$(QuotaReleaseRepository)" />
     <EmbeddedResource Include="Assets\Sunrise-Mountains.png" LogicalName="CodexQuota.Sunrise-Mountains.png" />
     <EmbeddedResource Include="Assets\Sunset-Mountains.png" LogicalName="CodexQuota.Sunset-Mountains.png" />
+    <EmbeddedResource Include="Assets\ValleyLayers.png" LogicalName="CodexQuota.ValleyLayers.png" />
   </ItemGroup>
 </Project>

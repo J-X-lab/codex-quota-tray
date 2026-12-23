@@ -13,7 +13,7 @@ internal static partial class DashboardRenderer
 
     internal static Bitmap Render(DashboardState s, DashboardLayout layout, ResolvedTheme theme,
         float scale, Image? background = null, int overlay = 0, CoverPlacement? placement = null,
-        bool usingDefault = false)
+        bool usingDefault = false, bool valley = false)
     {
         var bitmap = new Bitmap((int)Math.Round(DashboardLayout.Width * scale),
             (int)Math.Round(layout.Height * scale), PixelFormat.Format32bppPArgb);
@@ -24,7 +24,7 @@ internal static partial class DashboardRenderer
             graphics.Clear(c.Canvas);
             using var d = new DashCanvas(graphics, c, scale);
             Header(d, s);
-            var cover = CoverColors.For(theme, usingDefault && background != null);
+            var cover = CoverColors.For(theme, usingDefault && background != null, valley);
             Hero(d, layout.Hero, s.Page, background, overlay, placement ?? CoverPlacement.Center, cover);
             switch (s.Page)
             {

@@ -90,6 +90,22 @@ public sealed class TrayIntegrationTests
     }
 
     [Fact]
+    public void DynamicCoverCanBeEnabledAndRestoredFromAppearance()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            var item = test.Surface.Item("外观", "动态山景");
+            Assert.False(test.Settings.DynamicCover);
+            item.PerformClick();
+            Assert.True(test.Settings.DynamicCover);
+            Assert.True(new AppSettingsService(test.Store).DynamicCover);
+            item.PerformClick();
+            Assert.False(new AppSettingsService(test.Store).DynamicCover);
+        });
+    }
+
+    [Fact]
     public void PreviewTrayShowsOnlyEssentialSettingsAndClassicOnlyRangeControls()
     {
         DashboardFormTests.Sta(() =>

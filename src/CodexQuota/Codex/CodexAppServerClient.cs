@@ -58,14 +58,12 @@ public sealed class CodexAppServerClient : IQuotaSource, IAccountUsageSource, IA
                 parameters: null,
                 cancellationToken)
             .ConfigureAwait(false);
-        var snapshot = _parser.ParseReadResult(result, _timeProvider.GetUtcNow());
         lock (_stateGate)
         {
             EnsureCurrentAccount(generation);
-            _currentSnapshot = snapshot;
+            _currentSnapshot = _parser.ParseReadResult(result, _timeProvider.GetUtcNow(), _currentSnapshot);
+            return _currentSnapshot;
         }
-
-        return snapshot;
     }
 
     public async Task<AccountUsageHistory> ReadUsageAsync(

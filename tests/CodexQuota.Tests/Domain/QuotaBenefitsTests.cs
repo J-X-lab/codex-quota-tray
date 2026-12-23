@@ -133,6 +133,36 @@ public sealed class QuotaBenefitsTests
     }
 
     [Fact]
+    public void CountOnlyEventsRetainAnUnexpiredVoucherUntilExplicitDetailsOrCountChange()
+    {
+        var parser = new QuotaParser();
+        var previous = Read("""
+        {
+          "rateLimits":{"primary":{"usedPercent":10}},
+          "rateLimitResetCredits":{"availableCount":1,"credits":[{"status":"available","expiresAt":1800007200}]}
+        }
+        """);
+        DateTimeOffset? Expiry(string credits, int minutes = 1)
+        {
+            using var update = JsonDocument.Parse($$"""
+            {"rateLimits":{"primary":{"usedPercent":11} }, "rateLimitResetCredits":{{credits}} }
+            """);
+            return parser.MergeUpdate(previous, update.RootElement, Now.AddMinutes(minutes)).Benefits!.NextResetExpiry;
+        }
+
+        Assert.Equal(Now.AddHours(2), Expiry("""{"availableCount":1}"""));
+        Assert.Equal(Now.AddHours(2), Expiry("""{"availableCount":1,"credits":null}"""));
+        Assert.Equal(Now.AddHours(2), Expiry("""{"availableCount":1,"credits":[]}"""));
+        Assert.Null(Expiry("""{"availableCount":1}""", 120));
+        Assert.Null(Expiry("""{"availableCount":0}"""));
+        Assert.Null(Expiry("""{"availableCount":2}"""));
+        Assert.Null(Expiry("""{"availableCount":1,"credits":[{"status":"redeemed","expiresAt":1800007200}]}"""));
+        Assert.Null(Expiry("""{"availableCount":1,"credits":[{"status":"available","expiresAt":1800000000}]}"""));
+        Assert.Equal(Now.AddHours(1),
+            Expiry("""{"availableCount":1,"credits":[{"status":"available","expiresAt":1800003600}]}"""));
+    }
+
+    [Fact]
     public void Merge_SparseEventsKeepBenefitsUntilExplicitChangeOrFullRead()
     {
         var previous = Read("""

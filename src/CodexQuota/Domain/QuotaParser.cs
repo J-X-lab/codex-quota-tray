@@ -6,7 +6,10 @@ namespace CodexQuota.Domain;
 
 public sealed class QuotaParser
 {
-    public QuotaSnapshot ParseReadResult(JsonElement result, DateTimeOffset observedAt)
+    public QuotaSnapshot ParseReadResult(JsonElement result, DateTimeOffset observedAt) =>
+        ParseReadResult(result, observedAt, null);
+
+    internal QuotaSnapshot ParseReadResult(JsonElement result, DateTimeOffset observedAt, QuotaSnapshot? previous)
     {
         if (!TrySelectCodexBucket(result, out var bucket))
         {
@@ -19,6 +22,8 @@ public sealed class QuotaParser
             throw new InvalidDataException("Codex rate-limit response is missing primary.usedPercent.");
         }
 
+        var stamp = ReadAccountStamp(result);
+        var sameAccount = stamp != null && stamp == previous?.AccountStamp ? previous.Benefits : null;
         return new QuotaSnapshot(
             UsedPercent: primary.UsedPercent,
             RemainingPercent: primary.RemainingPercent,
@@ -26,9 +31,9 @@ public sealed class QuotaParser
             ResetsAt: primary.ResetsAt,
             ObservedAt: observedAt,
             SecondaryWindow: ReadOptionalWindow(bucket, "secondary"),
-            Benefits: QuotaBenefitsReader.Read(result, bucket, observedAt))
+            Benefits: QuotaBenefitsReader.Read(result, bucket, observedAt, sameAccount, isUpdate: false))
         {
-            AccountStamp = ReadAccountStamp(result)
+            AccountStamp = stamp
         };
     }
 
@@ -73,7 +78,7 @@ public sealed class QuotaParser
             secondary = null;
         }
 
-        var benefits = QuotaBenefitsReader.Read(parameters, bucket, observedAt, previous.Benefits);
+        var benefits = QuotaBenefitsReader.Read(parameters, bucket, observedAt, previous.Benefits, isUpdate: true);
         if (primary == original && secondary == previous.SecondaryWindow && benefits == previous.Benefits)
         {
             return previous;

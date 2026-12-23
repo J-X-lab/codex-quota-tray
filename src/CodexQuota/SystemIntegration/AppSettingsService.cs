@@ -26,6 +26,7 @@ public sealed class AppSettingsService
 
     public bool ShowUsageHistory { get; private set; }
     public bool ClassicLayout { get; private set; }
+    public bool DynamicCover { get; private set; }
 
     public UsageHistoryRange UsageRange { get; private set; }
 
@@ -43,6 +44,7 @@ public sealed class AppSettingsService
         ThemeMode = ParseEnum(ReadSafely("ThemeMode"), AppThemeMode.FollowSystem);
         ShowUsageHistory = ReadBoolean("ShowUsageHistory", defaultValue: true);
         ClassicLayout = ReadBoolean("ClassicLayout", defaultValue: false);
+        DynamicCover = ReadBoolean("DynamicCover", defaultValue: false);
         UsageRange = ParseEnum(ReadSafely("UsageRange"), UsageHistoryRange.Days30);
         ShowQuotaHistory = ReadBoolean("ShowQuotaHistory", defaultValue: true);
         var range = ReadSafely("QuotaRange");
@@ -77,6 +79,12 @@ public sealed class AppSettingsService
     {
         WriteBoolean("ClassicLayout", value);
         ClassicLayout = value;
+    }
+
+    public void SetDynamicCover(bool value)
+    {
+        WriteBoolean("DynamicCover", value);
+        DynamicCover = value;
     }
 
     public void SetUsageRange(UsageHistoryRange value)

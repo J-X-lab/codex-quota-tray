@@ -40,6 +40,11 @@ public sealed partial class TrayApplicationContext
             ("白天", AppThemeMode.Light), ("夜间", AppThemeMode.Dark) })
             Toggle(options, name, () => _settings.ThemeMode == mode, () => SetTheme(mode));
         options.Add(new ToolStripSeparator());
+        Toggle(options, "动态山景", () => _settings.DynamicCover, () =>
+        {
+            _settings.SetDynamicCover(!_settings.DynamicCover);
+            ApplyBackground();
+        });
         options.Add("背景图设置…", null, (_, _) => ConfigureBackground());
         Toggle(options, "经典布局", () => _settings.ClassicLayout, SwitchLayout, false);
         CreateChartMenus();

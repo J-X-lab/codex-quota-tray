@@ -52,8 +52,14 @@ internal sealed record CoverColors(bool Daylight, Color Primary, Color Text, Col
     private static readonly CoverColors Dawn = new(true, Rgb(0x102F42), Rgb(0x244657), Rgb(0x00614F),
         Rgb(0x783B08), Rgb(0xA32832), Rgb(0x91B9BF), Rgb(0xBCD9DF), Rgb(0xC8E1E6));
 
-    internal static CoverColors For(ResolvedTheme theme, bool usingDefault) =>
-        usingDefault && theme == ResolvedTheme.Light ? Dawn : Dusk;
+    internal bool IsValley { get; private init; }
+    private static readonly CoverColors Valley = Dusk with
+    {
+        IsValley = true, Text = Rgb(0xE3F0FA), Warning = Rgb(0xFFDA8D)
+    };
+
+    internal static CoverColors For(ResolvedTheme theme, bool usingDefault, bool valley = false) =>
+        usingDefault && valley ? Valley : usingDefault && theme == ResolvedTheme.Light ? Dawn : Dusk;
 
     internal Color Gauge(int percent) => percent switch
     {

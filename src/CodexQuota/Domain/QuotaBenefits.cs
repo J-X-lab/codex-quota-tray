@@ -16,12 +16,14 @@ internal static class QuotaBenefitsReader
         JsonElement result,
         JsonElement bucket,
         DateTimeOffset observedAt,
-        QuotaBenefits? previous = null)
+        QuotaBenefits? previous,
+        bool isUpdate)
     {
-        var plan = ReadPlan(bucket) ?? previous?.PlanName;
-        var balance = ReadCredits(bucket, previous?.CreditBalance);
-        var count = previous?.ResetCount;
-        var expiry = previous?.NextResetExpiry;
+        var defaults = isUpdate ? previous : null;
+        var plan = ReadPlan(bucket) ?? defaults?.PlanName;
+        var balance = ReadCredits(bucket, defaults?.CreditBalance);
+        var count = defaults?.ResetCount;
+        var expiry = defaults?.NextResetExpiry;
         if (result.TryGetProperty("rateLimitResetCredits", out var resets) &&
             resets.ValueKind == JsonValueKind.Object &&
             resets.TryGetProperty("availableCount", out var available) &&
@@ -30,7 +32,8 @@ internal static class QuotaBenefitsReader
         {
             // The server can cap or omit detail rows; their count is not the balance.
             count = number;
-            expiry = number == 0 ? null : EarliestExpiry(resets, observedAt);
+            var knownExpiry = previous?.ResetCount == number ? previous.NextResetExpiry : null;
+            expiry = number == 0 ? null : EarliestExpiry(resets, observedAt, knownExpiry);
         }
 
         if (plan is null && balance is null && count is null)
@@ -92,10 +95,16 @@ internal static class QuotaBenefitsReader
         return amount > 0 ? amount : null;
     }
 
-    private static DateTimeOffset? EarliestExpiry(JsonElement resets, DateTimeOffset now)
+    private static DateTimeOffset? EarliestExpiry(JsonElement resets, DateTimeOffset now, DateTimeOffset? knownExpiry)
     {
+        // A read can confirm the balance while omitting details. Explicit rows always take precedence.
         if (!resets.TryGetProperty("credits", out var details) ||
-            details.ValueKind != JsonValueKind.Array)
+            details.ValueKind == JsonValueKind.Null ||
+            details.ValueKind == JsonValueKind.Array && details.GetArrayLength() == 0)
+        {
+            return knownExpiry > now ? knownExpiry : null;
+        }
+        if (details.ValueKind != JsonValueKind.Array)
         {
             return null;
         }
