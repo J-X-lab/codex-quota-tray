@@ -19,21 +19,20 @@ internal static partial class DashboardRenderer
         var vm = DetailsViewModel.Create(q, s.Status, TimeZoneInfo.Local);
         var name = vm.PrimaryWindowName.EndsWith("额度", StringComparison.Ordinal)
             ? vm.PrimaryWindowName : vm.PrimaryWindowName + "额度";
-        d.Label(name, 161, y + 12, 120, 24, 14, cover.Primary, true);
-        d.Label("已用 " + vm.UsedText, 275, y + 12, 88, 24, 12, cover.Text, false, Right);
-        var countdown = DashText.Countdown(q.ResetsAt, s.Now);
-        if (q.ResetsAt > s.Now) countdown += "后";
-        d.Label(countdown, 160, y + 35, 211, 34, 21, cover.Primary, true);
-        d.Label(q.ResetsAt == null ? "等待重置时间" : $"{q.ResetsAt.Value.LocalDateTime:MM/dd  HH:mm}  重置",
-            161, y + 69, 210, 21, 13, cover.Text);
-        var pace = DashText.Pace(q.RemainingPercent, q.WindowDurationMinutes, q.ResetsAt, s.Now);
-        if (pace != null)
+        const int left = 161;
+        d.Label(name, left, y + 20, 206, 24, 14, cover.Primary, true);
+
+        if (q.ResetsAt is { } deadline)
         {
-            var fast = pace.Contains("多用", StringComparison.Ordinal);
-            var accent = fast ? cover.Warning : cover.Accent;
-            d.Dot(165, y + 105, 2.5f, accent);
-            d.Label(pace, 174, y + 92, 198, 25, 12, accent);
+            d.Label(DashText.Countdown(deadline, s.Now), left - 1, y + 44, 206, 38, 23, cover.Primary, true);
+            var cy = y + 96;
+            using var clock = new Pen(cover.Text, 1.25f);
+            d.G.DrawEllipse(clock, left + 1, cy - 6, 12, 12);
+            d.Line(cover.Text, left + 7, cy - 3.5f, left + 7, cy, 1.25f);
+            d.Line(cover.Text, left + 7, cy, left + 9.5f, cy + 1.5f, 1.25f);
+            d.Label($"{deadline.LocalDateTime:MM/dd  HH:mm}  重置", left + 20, cy - 12, 176, 24, 13, cover.Text);
         }
+        else d.Label("重置时间待同步", left, y + 52, 206, 38, 18, cover.Primary, true);
         if (vm.SecondaryWindow is { } secondary)
         {
             d.Line(cover.Divider, 36, y + 129, 364, y + 129);

@@ -71,18 +71,6 @@ public class DashboardDataTests
     }
 
     [Fact]
-    public void PaceComparesRemainingTimeToRemainingPercentWithoutPredictingFromTwoPoints()
-    {
-        Assert.Equal("用量与时间进度一致", DashText.Pace(50, 300, Now.AddMinutes(150), Now));
-        Assert.Equal("比均匀进度多用 10 个百分点", DashText.Pace(40, 300, Now.AddMinutes(150), Now));
-        Assert.Equal("比均匀进度少用 30 个百分点", DashText.Pace(80, 300, Now.AddMinutes(150), Now));
-        Assert.Null(DashText.Pace(80, null, Now, Now));
-        Assert.Null(DashText.Pace(80, 300, null, Now));
-        Assert.Null(DashText.Pace(80, 300, Now.AddMinutes(380), Now));
-        Assert.Null(DashText.Pace(80, 300, Now.AddHours(-1), Now));
-    }
-
-    [Fact]
     public void QuotaGraphKeepsRealTimestampsAndNearestPointSearch()
     {
         var sample = new QuotaHistorySample[] { new(Now.AddHours(-6), 24), new(Now.AddHours(-5), 40), new(Now, 58) };

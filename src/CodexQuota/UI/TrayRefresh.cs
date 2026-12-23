@@ -16,6 +16,7 @@ public sealed partial class TrayApplicationContext
     private bool _profileFailed;
     private bool _profilePending;
     private bool _verifyWhenIdle;
+    private bool _usageWhenIdle;
     private DateTimeOffset _lastProfile;
     private string? _stamp;
     private string? _identityStamp;
@@ -90,6 +91,7 @@ public sealed partial class TrayApplicationContext
         _identityStamp = null;
         _unverified = null;
         _verifyWhenIdle = false;
+        _usageWhenIdle = false;
         _usageHistory = null;
         _snapshot = null;
         _manualStatus = ManualRefreshStatus.None;
@@ -126,7 +128,8 @@ public sealed partial class TrayApplicationContext
         {
             // Legacy servers may return the quota after account/read but before usage/read.
             // Confirm identity again once, without issuing a second usage query.
-            if (identityOnly && _snapshot?.AccountStamp == null) _verifyWhenIdle = true;
+            if (!identityOnly) _usageWhenIdle = true;
+            else if (_snapshot?.AccountStamp == null) _verifyWhenIdle = true;
             return;
         }
         _profileRead?.Dispose();
@@ -141,22 +144,23 @@ public sealed partial class TrayApplicationContext
 
     private async Task ReadProfileAsync(long generation, CancellationToken token, bool identityOnly, string? knownKey)
     {
+        var syncUsage = !identityOnly;
         try
         {
             var identity = _usageSource is IAccountSessionSource sessions ?
                 await sessions.ReadIdentityAsync(token).ConfigureAwait(false) :
                 new AccountIdentity(await _usageSource.ReadAccountKeyAsync(token).ConfigureAwait(false), null);
             var key = identity.Key;
-            var skipHistory = identityOnly && key == knownKey;
-            Post(() => AcceptKey(generation, identity, skipHistory));
-            if (key == null || skipHistory) return;
+            syncUsage |= key != knownKey;
+            Post(() => AcceptKey(generation, identity, syncUsage));
+            if (key == null || !syncUsage) return;
             var usage = await _usageSource.ReadUsageAsync(token).ConfigureAwait(false);
             Post(() =>
             {
                 if (generation != _profileGeneration || key != _accountKey) return;
                 _usageHistory = usage;
                 _profileFailed = false;
-                FinishProfile();
+                FinishProfile(syncUsage: true);
                 _usageTimer.Interval = 1_800_000;
                 ApplyView();
             });
@@ -167,23 +171,30 @@ public sealed partial class TrayApplicationContext
             Post(() =>
             {
                 if (generation != _profileGeneration) return;
-                _profileFailed = true;
-                FinishProfile();
-                _usageTimer.Interval = 300_000;
+                // A quota-only identity check says nothing about the last daily usage sync.
+                if (syncUsage)
+                {
+                    _profileFailed = true;
+                    _usageTimer.Interval = 300_000;
+                }
+                FinishProfile(syncUsage);
                 ApplyView();
             });
         }
     }
 
-    private void FinishProfile()
+    private void FinishProfile(bool syncUsage)
     {
         _profilePending = false;
-        if (!_verifyWhenIdle) return;
+        // A concurrent full refresh is covered only if this request also fetched usage.
+        var needUsage = _usageWhenIdle && !syncUsage;
+        _usageWhenIdle = false;
+        if (!_verifyWhenIdle && !needUsage) return;
         _verifyWhenIdle = false;
-        RequestProfile(identityOnly: true);
+        RequestProfile(identityOnly: !needUsage);
     }
 
-    private void AcceptKey(long generation, AccountIdentity identity, bool skipHistory)
+    private void AcceptKey(long generation, AccountIdentity identity, bool syncUsage)
     {
         if (generation != _profileGeneration) return;
         if (identity.Key == null)
@@ -213,7 +224,7 @@ public sealed partial class TrayApplicationContext
             if (_snapshot == null && _signInRefresh.IsCompleted)
                 _signInRefresh = SyncSignedInQuotaAsync(_lifetime.Token);
         }
-        if (skipHistory) FinishProfile();
+        if (!syncUsage) FinishProfile(syncUsage: false);
         ApplyView();
     }
 

@@ -105,6 +105,9 @@ internal static partial class DashboardRenderer
             ManualRefreshStatus.Refreshing => "正在刷新…",
             _ when s.Page == DashPage.Device => s.DeviceState == LoadState.Loading ?
                 "正在读取本机统计…" : "本机记录  ·  含本机所有账号",
+            _ when s.CloudStale && (s.Page == DashPage.Account || s.ShowCloud) => s.Snapshot == null
+                ? "日用量待同步，暂显示上次数据"
+                : $"额度 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm} 更新  ·  日用量沿用上次数据",
             _ when s.Snapshot == null => "等待首次同步",
             _ => $"更新于 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm}  ·  {DetailsViewModel.IntervalText(s.Interval)}自动刷新"
         };

@@ -258,6 +258,47 @@ public class DashboardRenderTests
     }
 
     [Fact]
+    public void StaleDailyUsageKeepsTheSameHeaderAndReadoutAndExplainsSyncInTheFooter()
+    {
+        var sample = Example(DashPage.Overview, Pro);
+        var days = sample.Cloud.Days.Select((day, i) =>
+            new DailyTokenUsage(day.StartDate, i == 12 ? 43_060_000 : day.Tokens * 12)).ToArray();
+        var state = sample.WithCloud(new(days, sample.Summary!), UsageHistoryRange.Days30);
+        var stale = state with { CloudStale = true };
+        var map = DashboardLayout.Build(state);
+        var plot = map.Plots.Single(p => p.Kind == PlotKind.Account);
+        using var fresh = DashboardRenderer.Render(state, map, ResolvedTheme.Light, 1f);
+        using var fallback = DashboardRenderer.Render(stale, map, ResolvedTheme.Light, 1f);
+        var header = Rectangle.Ceiling(DashboardRenderer.ProbeBounds(plot));
+        Assert.False(Differs(header));
+        Assert.True(Differs(map.Footer));
+        foreach (var locked in new[] { false, true })
+        {
+            var probe = new ChartProbe(PlotKind.Account, 12, locked);
+            Draw(fresh, state, probe);
+            Draw(fallback, stale, probe);
+            Assert.False(Differs(header));
+            using var preview = fallback.Clone(Rectangle.FromLTRB(0, plot.Card.Y - 6, fallback.Width, fallback.Height), fallback.PixelFormat);
+            Save(preview, locked ? "DailySyncLocked" : "DailySyncHover");
+        }
+
+        void Draw(Bitmap image, DashboardState data, ChartProbe probe)
+        {
+            using var graphics = Graphics.FromImage(image);
+            using var canvas = new DashCanvas(graphics, DashboardColors.LightTheme, 1f);
+            DashboardRenderer.Overlay(canvas, map, data, null, null, probe, 0);
+        }
+
+        bool Differs(Rectangle area)
+        {
+            for (var x = area.Left; x < area.Right; x++)
+            for (var y = area.Top; y < area.Bottom; y++)
+                if (fresh.GetPixel(x, y) != fallback.GetPixel(x, y)) return true;
+            return false;
+        }
+    }
+
+    [Fact]
     public void TodayChartsUseBeijingTimeForQuotaSamplesAndTheCurrentPartialHour()
     {
         var now = DateTimeOffset.Parse("2026-12-22T05:54:00Z");

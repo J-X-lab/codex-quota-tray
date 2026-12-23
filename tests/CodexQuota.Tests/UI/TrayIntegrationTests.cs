@@ -194,6 +194,57 @@ public sealed class TrayIntegrationTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ManualUsageRefreshWaitsForIdentityCheckWithoutFlaggingFreshDataAsStale(bool timeout)
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            test.Tray.ShowDetails();
+            var form = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => form.State.Cloud.Total == 11 && form.State.Snapshot != null && !form.State.Refreshing);
+            var check = new TaskCompletionSource<AccountIdentity>(TaskCreationOptions.RunContinuationsAsynchronously);
+            test.Source.NextIdentity = check;
+            test.Source.Emit(Pro with { AccountStamp = null, ObservedAt = DateTimeOffset.UtcNow });
+            Pump(() => Volatile.Read(ref test.Source.NextIdentity) == null);
+
+            var usage = new TaskCompletionSource<AccountUsageHistory>(TaskCreationOptions.RunContinuationsAsynchronously);
+            test.Source.Second = usage.Task;
+            form.Execute(DashAction.Refresh);
+            if (timeout) check.SetException(new IOException("Identity check timed out"));
+            else check.SetResult(new AccountIdentity("first", "stamp-1"));
+            Pump(() => form.State.CloudStale || test.Source.UsageReads == 2);
+            Assert.False(form.State.CloudStale);
+            Assert.Equal(11, form.State.Cloud.Total);
+            usage.SetResult(Source.History(33));
+            Pump(() => form.State.Cloud.Total == 33);
+            Assert.Equal(2, test.Source.UsageReads);
+        });
+    }
+
+    [Fact]
+    public void FailedUsageSyncKeepsPreviousTotalsUntilTheNextSuccessfulRead()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            test.Tray.ShowDetails();
+            var form = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => form.State.Cloud.Total == 11 && form.State.Snapshot != null && !form.State.Refreshing);
+            var previous = form.State.CloudPlot;
+            test.Source.Second = Task.FromException<AccountUsageHistory>(new IOException());
+            form.Execute(DashAction.Refresh);
+            Pump(() => form.State.CloudStale && form.State.Status == ManualRefreshStatus.Success && !form.State.Refreshing);
+            Assert.Same(previous, form.State.CloudPlot);
+            Assert.Equal(11, form.State.Cloud.Total);
+            form.Execute(DashAction.Refresh);
+            Pump(() => test.Source.UsageReads == 3 && !form.State.CloudStale);
+            Assert.False(form.State.CloudUnavailable);
+        });
+    }
+
     [Fact]
     public void ManualFailureKeepsLatestQuotaAndUsesBothRetries()
     {
@@ -426,7 +477,9 @@ public sealed class TrayIntegrationTests
             SignedIn = signedIn;
             AccountChanged?.Invoke(signedIn);
         }
+        internal TaskCompletionSource<AccountIdentity>? NextIdentity;
         public Task<AccountIdentity> ReadIdentityAsync(CancellationToken token) =>
+            Interlocked.Exchange(ref NextIdentity, null)?.Task.WaitAsync(token) ??
             Task.FromResult(SignedIn ? new AccountIdentity(Key, Key == "first" ? "stamp-1" : "stamp-2") : new(null, null));
         internal int UsageReads;
         internal TaskCompletionSource<QuotaSnapshot>? Reply;

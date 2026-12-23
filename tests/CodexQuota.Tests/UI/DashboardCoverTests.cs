@@ -11,6 +11,44 @@ namespace CodexQuota.Tests.UI;
 public sealed class DashboardCoverTests
 {
     [Theory]
+    [InlineData(false, 1f)]
+    [InlineData(true, 1f)]
+    [InlineData(false, 1.5f)]
+    public void PrimaryUsageChangesOnlyTheRemainingRingOnTheCover(bool dual, float scale)
+    {
+        var now = new DateTimeOffset(2026, 12, 23, 17, 39, 0, TimeSpan.FromHours(8));
+        var quota = (dual ? Plus : Pro) with
+        {
+            UsedPercent = 63, RemainingPercent = 37, ObservedAt = now,
+            ResetsAt = dual ? now.AddMinutes(174) : now.AddDays(3).AddHours(19).AddMinutes(4)
+        };
+        var state = State(quota) with { Now = now };
+        var layout = DashboardLayout.Build(state);
+        var theme = dual ? ResolvedTheme.Dark : ResolvedTheme.Light;
+        using var valley = ValleyScene.Render(now, dual);
+        Bitmap Render(int used) => DashboardRenderer.Render(state with
+        {
+            Snapshot = quota with { UsedPercent = used, RemainingPercent = 100 - used }
+        }, layout, theme, scale, valley, 60, usingDefault: true, valley: true);
+        using var normal = Render(63);
+        using var empty = Render(100);
+        var ringChanged = false;
+        var r = layout.Hero;
+        for (var x = (int)(r.Left * scale); x < r.Right * scale; x++)
+        for (var y = (int)(r.Top * scale); y < r.Bottom * scale; y++)
+        {
+            if (normal.GetPixel(x, y) == empty.GetPixel(x, y)) continue;
+            Assert.InRange(x / scale, 34, 144);
+            Assert.InRange(y / scale - r.Top, 10, 120);
+            ringChanged = true;
+        }
+        Assert.True(ringChanged);
+        using var card = normal.Clone(Rectangle.Round(new RectangleF(r.X * scale, r.Y * scale,
+            r.Width * scale, r.Height * scale)), normal.PixelFormat);
+        Save(card, $"Overview-{(dual ? "Plus" : "Pro")}-{(int)(scale * 100)}");
+    }
+
+    [Theory]
     [InlineData(false, 0)]
     [InlineData(true, 78)]
     [InlineData(false, 100)]

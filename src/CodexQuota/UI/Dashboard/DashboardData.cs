@@ -64,14 +64,4 @@ internal static class DashText
         var hours = mins / 60 % 24;
         return $"{mins / 1440} 天" + (hours == 0 ? "" : $" {hours} 小时");
     }
-
-    internal static string? Pace(int remaining, long? minutes, DateTimeOffset? deadline, DateTimeOffset now)
-    {
-        if (minutes is not > 0 || deadline is null) return null;
-        var left = (deadline.Value - now).TotalMinutes / minutes.Value;
-        if (left is <= 0 or > 1) return null;
-        var gap = (int)Math.Round(100 * left - remaining);
-        return Math.Abs(gap) < 2 ? "用量与时间进度一致" :
-            gap > 0 ? $"比均匀进度多用 {gap} 个百分点" : $"比均匀进度少用 {-gap} 个百分点";
-    }
 }

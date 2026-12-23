@@ -28,14 +28,13 @@ internal static partial class DashboardRenderer
     {
         using var panel = new SolidBrush(d.C.Panel);
         d.G.FillRectangle(panel, box);
-        var cached = probe.Kind == PlotKind.Account && state.CloudStale;
         var stamp = probe.Stamp(state);
         var value = DashText.TokenValue(count, probe.Locked);
         var x = box.Left + 3;
-        if (cached || value.Length > 14)
+        var twoLines = value.Length > 14;
+        if (twoLines)
         {
-            d.Label(stamp + "  ·  Token", x, box.Top - 1, box.Width - 49, 15, 11, d.C.Text, latin: true);
-            if (cached) d.Label("缓存", box.Right - 45, box.Top - 1, 31, 15, 11, d.C.Warning, false, Right);
+            d.Label(stamp + "  ·  Token", x, box.Top - 1, box.Width - 20, 15, 11, d.C.Text, latin: true);
             d.Label(value, x, box.Top + 13, box.Width - 5, 21, value.Length > 21 ? 12 : 14, d.C.Token, true, latin: true);
         }
         else
@@ -46,7 +45,7 @@ internal static partial class DashboardRenderer
                 box.Width - timeWidth - 15, box.Height, value.Length > 11 ? 13 : 15, d.C.Token, true, latin: true);
         }
         if (!probe.Locked) return;
-        var y = box.Top + (cached || value.Length > 14 ? 7 : box.Height / 2);
+        var y = box.Top + (twoLines ? 7 : box.Height / 2);
         DrawLock(d, box.Right, y);
     }
 

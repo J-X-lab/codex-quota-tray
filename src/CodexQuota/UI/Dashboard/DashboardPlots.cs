@@ -59,7 +59,6 @@ internal static partial class DashboardRenderer
         if (p.Kind == PlotKind.Account)
         {
             d.Label("Token 日用量", 32, y + 6, 178, 29, 14, d.C.Primary, true);
-            if (s.CloudStale) d.Label("缓存", 150, y + 6, 64, 29, 11, d.C.Warning);
             return;
         }
         d.Label(s.SelectedModel == null ? "Token 分布" : "所选模型 · Token 分布", 32, y + 6, 206, 29, 14, d.C.Primary, true);
