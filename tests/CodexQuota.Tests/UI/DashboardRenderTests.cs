@@ -12,6 +12,120 @@ namespace CodexQuota.Tests.UI;
 public class DashboardRenderTests
 {
     [Theory]
+    [InlineData(7, false, 1f)]
+    [InlineData(7, true, 2f)]
+    [InlineData(30, false, .8f)]
+    [InlineData(30, true, 1.5f)]
+    public void SubpixelReboundDoesNotCoverResetGuideWithGreenInk(int days, bool dark, float scale)
+    {
+        var start = Now.AddDays(-days);
+        var mid = start.AddDays(days / 2d);
+        var trend = QuotaHistoryTrends.Create([
+            new(start, 95), new(mid.AddMinutes(-1), 95), new(mid, 0),
+            new(mid.AddMinutes(1), 95), new(mid.AddMinutes(4), 95), new(mid.AddMinutes(5), 0),
+            new(mid.AddHours(4), 0), new(Now, 37)
+        ]);
+        var state = State(Pro) with
+        {
+            QuotaRange = days == 7 ? QuotaHistoryRange.Days7 : QuotaHistoryRange.Days30,
+            Resets = trend.ResetCount, QuotaPlot = PlotSeries.Quota(trend, start, Now)
+        };
+        var layout = DashboardLayout.Build(state);
+        var r = layout.Plots.Single(p => p.Kind == PlotKind.Quota).Bounds;
+        using var image = DashboardRenderer.Render(state, layout, dark ? ResolvedTheme.Dark : ResolvedTheme.Light, scale);
+        var x = (int)((r.Left + r.Width / 2f) * scale);
+        for (var y = (int)((r.Top + r.Height * .2f) * scale); y < (r.Bottom - r.Height * .2f) * scale; y++)
+            for (var dx = -2; dx <= 2; dx++)
+            {
+                var color = image.GetPixel(x + dx, y);
+                Assert.True(color.G - color.R < 80);
+            }
+        Assert.Equal(2, state.Resets);
+        Assert.Equal(95, state.QuotaPlot.Points[3].Value);
+    }
+
+    [Fact]
+    public void SameWindowCorrectionLeavesAGapWithoutAddingAReset()
+    {
+        var end = Now.AddHours(1);
+        var trend = QuotaHistoryTrends.Create([
+            new(Now.AddHours(-4), 49, end), new(Now.AddHours(-3), 52, end),
+            new(Now.AddHours(-1), 50, end), new(Now, 51, end)
+        ]);
+        var state = State(Pro) with { QuotaPlot = PlotSeries.Quota(trend, Now.AddHours(-4), Now) };
+        var layout = DashboardLayout.Build(state);
+        var r = layout.Plots.Single(p => p.Kind == PlotKind.Quota).Bounds;
+        using var image = DashboardRenderer.Render(state, layout, ResolvedTheme.Light, 1f);
+        Assert.Equal(0, trend.ResetCount);
+        Assert.Equal(3, state.QuotaPlot.RangeUsage);
+        var x = r.Left + r.Width / 2;
+        for (var y = r.Top + 4; y < r.Bottom - 4; y++)
+            Assert.Equal(image.GetPixel(r.Left + r.Width / 3, y), image.GetPixel(x, y));
+    }
+
+    [Theory]
+    [InlineData(false, .8f)]
+    [InlineData(false, 1f)]
+    [InlineData(true, 1.5f)]
+    [InlineData(true, 2f)]
+    public void QuotaResetGuidesAreDashedAndKeepIsolatedSamplesVisible(bool dark, float scale)
+    {
+        var theme = dark ? ResolvedTheme.Dark : ResolvedTheme.Light;
+        var state = State(Pro) with
+        {
+            QuotaRange = QuotaHistoryRange.Days30, Resets = 3,
+            QuotaPlot = new([
+                new(.1f, 10, ""), new(.3f, 80, ""), new(.5f, 40, "", true),
+                new(.51f, 0, "", true), new(.75f, 25, ""), new(.85f, 25, "", true), new(1, 35, "")
+            ], 0, 100)
+        };
+        var layout = DashboardLayout.Build(state);
+        var r = layout.Plots.Single(p => p.Kind == PlotKind.Quota).Bounds;
+        using var image = DashboardRenderer.Render(state, layout, theme, scale);
+        var colors = DashboardColors.For(theme);
+        int X(float pos) => (int)((r.Left + r.Width * pos) * scale);
+        int Y(int value) => (int)((r.Bottom - r.Height * value / 100f) * scale);
+        bool Marked(float pos, int y) => Enumerable.Range(X(pos) - 1, 3)
+            .Any(x => image.GetPixel(x, y).ToArgb() != colors.Panel.ToArgb());
+
+        // Only the drop is marked. Resets less than four logical pixels apart share a guide.
+        Assert.False(Marked(.5f, Y(90)));
+        var rows = Enumerable.Range(Y(77), Y(55) - Y(77));
+        Assert.Contains(rows, y => Marked(.5f, y));
+        Assert.Contains(rows, y => !Marked(.5f, y));
+        Assert.DoesNotContain(Enumerable.Range(Y(32), Y(10) - Y(32)), y => Marked(.51f, y));
+        Assert.Equal(colors.Quota.ToArgb(), image.GetPixel(X(.5f), Y(40)).ToArgb());
+        Assert.Equal(colors.Quota.ToArgb(), image.GetPixel(X(1), Y(35)).ToArgb());
+        // The next window may have already reached the same usage before the next sample.
+        Assert.Contains(Enumerable.Range(Y(25) + 2, (int)(6 * scale)), y => Marked(.85f, y));
+    }
+
+    [Theory]
+    [InlineData(false, 1f)]
+    [InlineData(true, 1f)]
+    [InlineData(false, 1.5f)]
+    [InlineData(true, 2f)]
+    public void ThemeSwitchOutlineOnlyAppearsForKeyboardFocus(bool dark, float scale)
+    {
+        var state = State(Pro);
+        var layout = DashboardLayout.Build(state);
+        var theme = dark ? ResolvedTheme.Dark : ResolvedTheme.Light;
+        using var frame = DashboardRenderer.Render(state, layout, theme, scale);
+        var button = DashboardLayout.ThemeBounds;
+        var x = (int)((button.Left + button.Width / 2f) * scale);
+        var y = (int)((button.Top + 1) * scale);
+        var resting = frame.GetPixel(x, y);
+        foreach (var focused in new[] { false, true })
+        {
+            using (var g = Graphics.FromImage(frame))
+            using (var d = new DashCanvas(g, DashboardColors.For(theme), scale))
+                DashboardRenderer.Overlay(d, layout, state, DashAction.Theme, focused ? DashAction.Theme : null, null, 0);
+            Assert.Equal(focused, frame.GetPixel(x, y) != resting);
+            Save(frame, $"Switch-{theme}-{scale * 100:0}-{(focused ? "Focus" : "Hover")}");
+        }
+    }
+
+    [Theory]
     [InlineData(0.8f)]
     [InlineData(1f)]
     [InlineData(1.5f)]

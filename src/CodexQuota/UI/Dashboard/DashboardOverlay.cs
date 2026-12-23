@@ -71,7 +71,7 @@ internal static partial class DashboardRenderer
             var tint = t.Selected && t.Action >= DashAction.CloudWeek ? d.C.Token : d.C.Accent;
             if (t.Action == DashAction.Theme)
             {
-                d.Round(rect, rect.Height / 2f, Color.Transparent, active ? tint : d.C.Muted);
+                if (active) d.Round(rect, rect.Height / 2f, Color.Transparent, tint);
                 continue;
             }
             d.Round(rect, 7, Color.FromArgb(active ? 10 : 28, tint), active ? tint : null);

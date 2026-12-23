@@ -129,39 +129,64 @@ internal static partial class DashboardRenderer
             d.Round(new(x - width / 2, r.Bottom - h, width, Math.Min(h, 3)), 1, d.C.Primary);
     }
 
+    private static void ResetGuides(DashCanvas d, Rectangle r, PlotSeries s)
+    {
+        using var guide = new Pen(Color.FromArgb(140, d.C.Muted), 1f) { DashPattern = [2.5f, 3f] };
+        var lastX = float.NegativeInfinity;
+        for (var i = 1; i < s.Points.Count; i++)
+        {
+            var p = s.Points[i];
+            if (!p.BreakBefore) continue;
+            var x = r.Left + p.Position * r.Width;
+            // Nearby resets share a guide, but keep their individual samples and counts.
+            if (x - lastX < 4) continue;
+            lastX = x;
+            var before = Y(r, s, s.Points[i - 1]);
+            var after = Y(r, s, p);
+            // A rollover can be almost level if usage has already caught up.
+            var top = Math.Min(Math.Min(before, after), r.Bottom - 8);
+            var bottom = Math.Max(Math.Max(before, after), top + 8);
+            var alignedX = MathF.Round((x - .5f) * d.Scale) / d.Scale + .5f;
+            d.G.DrawLine(guide, alignedX, top, alignedX, bottom);
+        }
+    }
+
     private static void Trace(DashCanvas d, Rectangle r, PlotSeries s)
     {
-        using var pen = new Pen(d.C.Quota, 2.1f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
+        const float strokeWidth = 2.1f;
+        s = s.ForQuotaTrace(r.Width, strokeWidth);
+        ResetGuides(d, r, s);
+        using var pen = new Pen(d.C.Quota, strokeWidth) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
         using var fill = new LinearGradientBrush(r, Color.FromArgb(65, d.C.Quota),
             Color.FromArgb(3, d.C.Quota), 90f);
         using var path = new GraphicsPath();
         var last = PointF.Empty;
-        float start = 0;
+        var start = 0;
         for (var i = 0; i < s.Points.Count; i++)
         {
             var p = s.Points[i];
             var pt = new PointF(r.Left + p.Position * r.Width, Y(r, s, p));
-            if (i == 0 || p.BreakBefore)
-            {
-                if (i > 0) d.Line(d.C.Warning, pt.X, r.Top, pt.X, r.Bottom, 1);
-                start = pt.X;
-                path.Reset();
-            }
-            else
-            {
-                path.AddLine(last, pt);
-            }
+            if (i > start) path.AddLine(last, pt);
             last = pt;
-            if (i + 1 < s.Points.Count && !s.Points[i + 1].BreakBefore) continue;
-            if (path.PointCount > 1)
+            // A small same-cycle correction also ends the stroke, without adding a reset.
+            if (i + 1 < s.Points.Count && !s.Points[i + 1].BreakBefore && s.Points[i + 1].Value >= p.Value)
+                continue;
+            if (i > start)
             {
                 d.G.DrawPath(pen, path);
-                path.AddLine(last.X, r.Bottom, start, r.Bottom);
+                path.AddLine(last.X, r.Bottom, r.Left + s.Points[start].Position * r.Width, r.Bottom);
                 path.CloseFigure();
                 d.G.FillPath(fill, path);
+                path.Reset();
             }
-            d.Dot(pt.X, pt.Y, 4.5f, d.C.Panel);
-            d.Dot(pt.X, pt.Y, 3.1f, d.C.Quota);
+            else if (i < s.Points.Count - 1)
+            {
+                // A cycle with just one sample has no stroke of its own.
+                d.Dot(pt.X, pt.Y, 1.5f, d.C.Quota);
+            }
+            start = i + 1;
         }
+        d.Dot(last.X, last.Y, 4.5f, d.C.Panel);
+        d.Dot(last.X, last.Y, 3.1f, d.C.Quota);
     }
 }

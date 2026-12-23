@@ -41,6 +41,40 @@ internal sealed record PlotSeries(
         report.Totals.Responses == 0 ? Empty : Columns(report.Buckets, x => x.Totals.Total,
             x => x.Start.ToString(report.HasDailyBuckets ? "MM/dd" : "HH:mm"), x => x.Start.UtcTicks);
 
+    // Keep the original series for inspection. At chart resolution a short cycle such as
+    // 95 -> 0 -> 95 -> 0 can otherwise paint a solid vertical stroke over the reset guide.
+    internal PlotSeries ForQuotaTrace(int width, float strokeWidth)
+    {
+        var radius = strokeWidth / (2 * width);
+        List<PlotPoint>? trace = null;
+        var next = 0;
+        for (var i = 1; i < Points.Count; i++)
+        {
+            if (!Points[i].BreakBefore) continue;
+            var last = i;
+            for (var j = i + 1; j < Points.Count && Points[j].Position - Points[i].Position < radius; j++)
+                if (Points[j].BreakBefore) last = j;
+            if (last == i) continue;
+
+            // Include the edges of a rebound just before or after the repeated resets.
+            var left = i - 1;
+            while (left > next && !Points[left].BreakBefore &&
+                Points[i].Position - Points[left - 1].Position < radius) left--;
+            var right = last;
+            while (right + 1 < Points.Count && !Points[right + 1].BreakBefore &&
+                Points[right + 1].Position - Points[last].Position < radius) right++;
+
+            trace ??= new(Points.Count);
+            while (next <= left) trace.Add(Points[next++]);
+            trace.Add(Points[right] with { BreakBefore = true });
+            next = right + 1;
+            i = right;
+        }
+        if (trace == null) return this;
+        while (next < Points.Count) trace.Add(Points[next++]);
+        return this with { Points = trace };
+    }
+
     private static PlotSeries Columns<T>(IReadOnlyList<T> data, Func<T, long> value, Func<T, string> label, Func<T, long> key)
     {
         if (data.Count == 0) return Empty;

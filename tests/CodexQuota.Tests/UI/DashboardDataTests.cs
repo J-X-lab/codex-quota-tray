@@ -97,6 +97,30 @@ public class DashboardDataTests
     }
 
     [Fact]
+    public void ClusteredResetsOnlySimplifyTheStrokeAtLowResolution()
+    {
+        var samples = new QuotaHistorySample[]
+        {
+            new(Now.AddHours(-4), 1), new(Now.AddMinutes(-91), 1), new(Now.AddMinutes(-90), 37),
+            new(Now, 1), new(Now.AddMinutes(15), 37), new(Now.AddMinutes(32), 2),
+            new(Now.AddMinutes(37), 37), new(Now.AddMinutes(77), 2), new(Now.AddMinutes(82), 38),
+            new(Now.AddHours(6), 43)
+        };
+        var trend = QuotaHistoryTrends.Create(samples);
+        var month = PlotSeries.Quota(trend, Now.AddDays(-15), Now.AddDays(15));
+        var trace = month.ForQuotaTrace(286, 2.1f);
+        Assert.Equal([1L, 1L, 38L, 43L], trace.Points.Select(p => p.Value));
+        Assert.True(trace.Points[2].BreakBefore);
+        Assert.Equal(trend.UsagePercent, trace.RangeUsage);
+        Assert.Equal(3, month.Points.Count(p => p.BreakBefore));
+        Assert.Equal(samples.Length, month.Points.Count);
+        Assert.Equal(5, month.Nearest(month.Points[5].Position));
+
+        var day = PlotSeries.Quota(trend, Now.AddHours(-12), Now.AddHours(12));
+        Assert.Same(day, day.ForQuotaTrace(286, 2.1f));
+    }
+
+    [Fact]
     public void QuotaGraphPreservesResetsAndFlatRangesAreVisible()
     {
         var flat = PlotSeries.Quota(QuotaHistoryTrends.Create([new(Now, 100)]), Now, Now);
