@@ -9,18 +9,64 @@ namespace CodexQuota.Tests.UI;
 public class QuotaRingTests
 {
     [Fact]
-    public void OnlyTheAnimatedRingMovesWhenIdleAndWaterFollowsRealChanges()
+    public void WaterKeepsRipplingWithoutChangingTheReadingOrRestartingOnRefresh()
     {
         Assert.True(GaugeFrame.At(58, 600, style: QuotaStyle.AnimatedRing).Moving);
-        Assert.Equal(new GaugeFrame(58), GaugeFrame.At(58, 600, style: QuotaStyle.WaterLevel));
+        var still = GaugeFrame.At(58, 600, style: QuotaStyle.WaterLevel);
+        Assert.True(still.Moving);
+        Assert.False(still.Changing);
+        Assert.Equal(58, still.Percent);
+        Assert.InRange(still.Delay, 30, 50);
+        Assert.NotEqual(still.WavePhase, GaugeFrame.At(58, 1200, style: QuotaStyle.WaterLevel).WavePhase);
+        Assert.Equal(still, GaugeFrame.At(58, 3200, style: QuotaStyle.WaterLevel));
         Assert.Equal(new GaugeFrame(36), GaugeFrame.At(36, 100, 58, QuotaStyle.OriginalRing));
-        var middle = GaugeFrame.At(36, 270, 58, QuotaStyle.WaterLevel);
+        var middle = GaugeFrame.At(36, 600, 58, QuotaStyle.WaterLevel, startedMs: 330);
         Assert.True(middle.Changing);
+        Assert.Equal(still.WavePhase, middle.WavePhase);
         Assert.Equal(47, middle.Percent);
         Assert.Equal(0, middle.Light);
         Assert.Equal(0, middle.Pulse);
-        Assert.Equal(new GaugeFrame(36), GaugeFrame.At(36, 540, 58, QuotaStyle.WaterLevel));
-        Assert.Equal(new GaugeFrame(2), GaugeFrame.At(2, 2200, style: QuotaStyle.WaterLevel));
+        Assert.Equal(GaugeFrame.At(36, 870, style: QuotaStyle.WaterLevel),
+            GaugeFrame.At(36, 870, 58, QuotaStyle.WaterLevel, startedMs: 330));
+        Assert.True(GaugeFrame.At(2, 2200, style: QuotaStyle.WaterLevel).Moving);
+        Assert.Equal(new GaugeFrame(0), GaugeFrame.At(0, 2200, style: QuotaStyle.WaterLevel));
+        Assert.Equal(new GaugeFrame(100), GaugeFrame.At(100, 540, 58, QuotaStyle.WaterLevel));
+    }
+
+    [Theory]
+    [InlineData(58, false, 1f)]
+    [InlineData(31, true, 1.5f)]
+    [InlineData(9, false, .85f)]
+    [InlineData(78, false, 2f)]
+    public void OnlyPixelsNearTheSurfaceMoveAtConstantQuota(int value, bool light, float scale)
+    {
+        var cover = CoverColors.For(light ? ResolvedTheme.Light : ResolvedTheme.Dark, true);
+        using var water = new WaterDigits(value, cover);
+        Bitmap Render(float phase)
+        {
+            var image = new Bitmap((int)(175 * scale), (int)(130 * scale));
+            using var g = Graphics.FromImage(image);
+            using var d = new DashCanvas(g, DashboardColors.For(light ? ResolvedTheme.Light : ResolvedTheme.Dark), scale);
+            QuotaGauge.DrawWater(d, 0, cover, water, phase);
+            return image;
+        }
+        using var start = Render(0);
+        using var next = Render(.5f);
+        using var loop = Render(1);
+        var strip = water.SurfaceBounds(0);
+        int changed = 0;
+        for (int y = 0; y < start.Height; y++)
+        for (int x = 0; x < start.Width; x++)
+        {
+            var before = start.GetPixel(x, y);
+            var after = next.GetPixel(x, y);
+            Assert.Equal(before, loop.GetPixel(x, y));
+            if (before == after) continue;
+            Assert.True(strip.Contains((int)(x / scale), (int)(y / scale)));
+            Assert.Equal(before.A, after.A);
+            changed++;
+        }
+        Assert.True(changed > 8);
     }
 
     [Theory]

@@ -60,6 +60,27 @@ public class ValleySceneTests
     }
 
     [Fact]
+    public void ReadoutGradientProtectsTheSkyAndSunsetWithoutSeparateTextShadows()
+    {
+        using var overlay = new Bitmap(368, 186);
+        using var path = DetailsCardChrome.CreateRoundedPath(new(0, 0, 368, 186), 16);
+        using (var g = Graphics.FromImage(overlay))
+            ValleyScene.Shade(g, new(0, 0, 368, 186), path, BackgroundSettingsService.DefaultOverlayPercent / 100f);
+        int ShadeAt(int x, int y) => overlay.GetPixel(x, y).A;
+
+        Assert.Equal(0, ShadeAt(220, 10));
+        Assert.Equal(0, ShadeAt(335, 58));
+        Assert.InRange(ShadeAt(73, 65), 65, 83);
+        Assert.InRange(ShadeAt(190, 65), 98, 103);
+        Assert.InRange(ShadeAt(190, 119), 55, 75);
+        Assert.InRange(ShadeAt(335, 155), 95, 99);
+        for (var y = 46; y <= 93; y++)
+            Assert.Equal(ShadeAt(190, 65), ShadeAt(190, y));
+        for (var x = 1; x <= 335; x++)
+            Assert.InRange(Math.Abs(ShadeAt(x, 65) - ShadeAt(x - 1, 65)), 0, 3);
+    }
+
+    [Fact]
     public void AnimationReusesChartLayerAndStopsWhenHidden()
     {
         DashboardFormTests.Sta(() =>

@@ -8,7 +8,7 @@ internal static class QuotaGauge
 {
     internal static Rectangle Bounds(int y) => new(25, y + 1, 128, 128);
 
-    internal static void Draw(DashCanvas d, int y, CoverColors cover, QuotaStyle style, float? percent)
+    internal static void Draw(DashCanvas d, int y, CoverColors cover, QuotaStyle style, float? percent, float wavePhase = 0)
     {
         switch (style)
         {
@@ -16,7 +16,8 @@ internal static class QuotaGauge
                 QuotaRing.DrawOriginal(d, y, cover, (int?)percent);
                 break;
             case QuotaStyle.WaterLevel:
-                WaterLevel(d, y, cover, percent);
+                using (var water = percent is { } value ? new WaterDigits(value, cover) : null)
+                    DrawWater(d, y, cover, water, wavePhase);
                 break;
             default:
                 QuotaRing.Draw(d, y, cover, percent);
@@ -24,68 +25,98 @@ internal static class QuotaGauge
         }
     }
 
-    private static void WaterLevel(DashCanvas d, int y, CoverColors cover, float? percent)
+    internal static void DrawWater(DashCanvas d, int y, CoverColors cover, WaterDigits? water, float wavePhase)
     {
         d.Label("可用", 50, y + 86, 78, 22, 13, cover.Text, false, StringAlignment.Center);
-        if (percent is not { } value)
+        if (water == null)
         {
             d.Label("—", 40, y + 31, 98, 46, 36, cover.Primary, true, StringAlignment.Center, true);
             return;
         }
 
+        water.Draw(d, y, wavePhase);
+    }
+}
+
+// One tiled, anti-aliased wave is reused while the percentage stays the same.
+// Only the brush moves. The glyph outlines and their baseline stay fixed.
+internal sealed class WaterDigits : IDisposable
+{
+    private const int Wavelength = 48, Padding = 6, Samples = 2;
+    private readonly GraphicsPath _digits = new();
+    private readonly RectangleF _bounds;
+    private readonly float _left, _top, _level;
+    private readonly Brush _fill;
+    private readonly Color _sign;
+
+    internal WaterDigits(float value, CoverColors cover)
+    {
         var number = (int)MathF.Round(value);
         using var font = new FontFamily("Segoe UI");
         using var format = StringFormat.GenericTypographic;
-        using var digits = new GraphicsPath();
-        digits.AddString(number.ToString(), font, (int)FontStyle.Bold, number == 100 ? 54 : 65, PointF.Empty, format);
-
-        // Use the ink bounds, not the font's line height, so the waterline tracks
-        // the visible digits. The percent sign stays outside the fill.
-        var bounds = digits.GetBounds();
-        var left = 89 - (bounds.Width + 23) / 2;
-        var top = y + 54.5f - bounds.Height / 2;
-        var saved = d.G.Save();
-        d.G.TranslateTransform(left - bounds.Left, top - bounds.Top);
-        using var dry = new SolidBrush(number == 0 ? cover.Danger : cover.Primary);
-        if (number < 100) d.G.FillPath(dry, digits);
-        if (number > 0)
-        {
-            var level = bounds.Bottom - bounds.Height * value / 100;
-            if (number < 100)
-            {
-                using var water = Wave(bounds, level, value);
-                d.G.SetClip(water, CombineMode.Intersect);
-            }
-            var surface = cover.Gauge(number);
-            var deep = cover.Daylight ? surface : Rgb(number switch
-            {
-                <= 5 => 0xFA797E,
-                <= 20 => 0xFFB24A,
-                _ => 0x14C697
-            });
-            using var ink = new LinearGradientBrush(new PointF(0, level - 3),
-                new PointF(0, bounds.Bottom + 4), surface, deep);
-            d.G.FillPath(ink, digits);
-        }
-        d.G.Restore(saved);
-        d.Label("%", left + bounds.Width + 4, top + bounds.Height - 24, 27, 27, 23,
-            number <= 20 ? cover.Gauge(number) : cover.Primary, true, latin: true);
+        _digits.AddString(number.ToString(), font, (int)FontStyle.Bold, number == 100 ? 54 : 65, PointF.Empty, format);
+        _bounds = _digits.GetBounds();
+        _left = 89 - (_bounds.Width + 23) / 2;
+        _top = 54.5f - _bounds.Height / 2;
+        _level = _bounds.Height * (1 - value / 100);
+        _sign = number <= 20 ? cover.Gauge(number) : cover.Primary;
+        _fill = number == 0 ? new SolidBrush(cover.Danger) : CreateFill(value, number, cover);
     }
 
-    private static GraphicsPath Wave(RectangleF bounds, float level, float value)
+    internal Rectangle SurfaceBounds(int y) => Rectangle.Ceiling(
+        new RectangleF(_left - 2, y + _top + _level - 5, _bounds.Width + 4, 10));
+
+    internal void Draw(DashCanvas d, int y, float phase)
     {
-        var amplitude = 1.8f * Math.Min(1, Math.Min(value, 100 - value) / 8);
-        var points = new PointF[(int)Math.Ceiling(bounds.Width) + 5];
+        if (_fill is TextureBrush water)
+        {
+            water.ResetTransform();
+            water.TranslateTransform(_bounds.Left - phase * Wavelength, _bounds.Top - Padding);
+            water.ScaleTransform(1f / Samples, 1f / Samples);
+        }
+        var saved = d.G.Save();
+        d.G.TranslateTransform(_left - _bounds.Left, y + _top - _bounds.Top);
+        d.G.FillPath(_fill, _digits);
+        d.G.Restore(saved);
+        d.Label("%", _left + _bounds.Width + 4, y + _top + _bounds.Height - 24, 27, 27, 23,
+            _sign, true, latin: true);
+    }
+
+    private TextureBrush CreateFill(float value, int number, CoverColors cover)
+    {
+        var height = (int)Math.Ceiling(_bounds.Height) + Padding * 2;
+        using var tile = new Bitmap(Wavelength * Samples, height * Samples);
+        using var g = Graphics.FromImage(tile);
+        g.Clear(cover.Primary);
+        g.ScaleTransform(Samples, Samples);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var surface = cover.Gauge(number);
+        var deep = cover.Daylight ? surface : Rgb(number switch
+        {
+            <= 5 => 0xFA797E,
+            <= 20 => 0xFFB24A,
+            _ => 0x14C697
+        });
+        var line = Padding + _level;
+        using var ink = new LinearGradientBrush(new PointF(0, line - 4), new PointF(0, height), surface, deep);
+        var amplitude = 2.5f * Math.Min(1, Math.Min(value, 100 - value) / 8);
+        var points = new PointF[Wavelength + 5];
         for (int i = 0; i < points.Length - 2; i++)
         {
-            var x = bounds.Left - 1 + i;
-            var ripple = MathF.Sin(x * .115f + value * .088f) + .25f * MathF.Sin(x * .22f - value * .075f);
-            points[i] = new(x, level + amplitude * ripple);
+            var x = i - 1;
+            var angle = MathF.Tau * x / Wavelength;
+            var ripple = MathF.Sin(angle) + .18f * MathF.Sin(2 * angle + .6f);
+            points[i] = new(x, number == 100 ? 0 : line + amplitude * ripple);
         }
-        points[^2] = new(points[^3].X, bounds.Bottom + 1);
-        points[^1] = new(points[0].X, bounds.Bottom + 1);
-        var wave = new GraphicsPath();
-        wave.AddPolygon(points);
-        return wave;
+        points[^2] = new(Wavelength + 1, height);
+        points[^1] = new(-1, height);
+        g.FillPolygon(ink, points);
+        return new TextureBrush(tile, WrapMode.Tile);
+    }
+
+    public void Dispose()
+    {
+        _fill.Dispose();
+        _digits.Dispose();
     }
 }

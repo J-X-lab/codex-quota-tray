@@ -11,28 +11,29 @@ internal static partial class ValleyScene
 
     private static Bitmap BuildReadout()
     {
-        var pixels = new int[Width * 372];
-        for (var i = 0; i < pixels.Length; i++)
+        // Leave the high sky and the sunset pass clear. A single soft gradient
+        // spans the gauge and all three lines of text, regardless of the style.
+        const int fullHeight = 372;
+        Span<double> horizontal = stackalloc double[Width];
+        for (var column = 0; column < Width; column++)
         {
-            var x = (i % Width + .5) * .5;
-            var y = (i / Width + .5) * .5;
-            double Soft(double left, double top, double right, double bottom, double fx, double fy)
-            {
-                double u = Max(0, Max(left - x, x - right)) / fx;
-                double v = Max(0, Max(top - y, y - bottom)) / fy;
-                return Exp(-1.45 * (u * u + v * v));
-            }
-            var radius = Sqrt((x - 73) * (x - 73) + (y - 65) * (y - 65));
-            var light = (1 - .56 * Exp(-Pow(radius / 50, 6)))
-                * (1 - .51 * Soft(146, 26, 211, 38, 26, 17))
-                * (1 - .43 * Soft(146, 53, 272, 73, 26, 18))
-                * (1 - .48 * Soft(146, 89, 273, 102, 27, 16))
-                * (1 - .33 * Soft(164, 36, 249, 94, 60, 43));
-            var shade = (1 - light) * (1 - .52 * Soft(130, 32, 135, 50, 12, 23));
-            shade = Max(shade, .38 * Smooth(117, 140, y));
-            pixels[i] = ((int)(255 * shade) << 24) | 0x051229;
+            var x = (column + .5) * .5;
+            horizontal[column] = (15 + 90 * Smooth(-57, 156, x)) * (1 - Smooth(235, 325, x));
         }
-        return FromPixels(pixels, 372);
+        var pixels = new int[Width * fullHeight];
+        for (var row = 0; row < fullHeight; row++)
+        {
+            var y = (row + .5) * .5;
+            var vertical = .96 * Smooth(13, 44, y) * (1 - .87 * Smooth(95, 149, y));
+            // The secondary window sits below the 130 px landscape.
+            var lower = 255 * .38 * Smooth(130, 140, y);
+            for (var column = 0; column < Width; column++)
+            {
+                var alpha = (int)Round(Max(horizontal[column] * vertical, lower));
+                pixels[row * Width + column] = (alpha << 24) | 0x051229;
+            }
+        }
+        return FromPixels(pixels, fullHeight);
     }
 
     internal static void Shade(Graphics g, Rectangle r, GraphicsPath path, float strength)

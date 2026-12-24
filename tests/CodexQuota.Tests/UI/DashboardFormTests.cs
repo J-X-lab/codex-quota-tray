@@ -234,7 +234,9 @@ public class DashboardFormTests
             Assert.Equal(count, form.RasterCount);
             if (motion) Assert.Equal(27, Frame().Percent);
             form.Update(s => s with { QuotaStyle = QuotaStyle.WaterLevel });
-            Assert.False(timer.Enabled);
+            Assert.Equal(motion, timer.Enabled);
+            Assert.Equal(motion, Frame().Moving);
+            Assert.False(Frame().Changing);
             form.Update(s => s with { Snapshot = remaining });
             Assert.Equal(motion, Frame().Changing);
             Paint();
@@ -258,6 +260,75 @@ public class DashboardFormTests
             form.Update(s => s with { Snapshot = Pro with { RemainingPercent = 1, UsedPercent = 99 } });
             Assert.False(Frame().Moving);
             Assert.False(timer.Enabled);
+        });
+    }
+
+    [Fact]
+    public void WaterSurfaceMovesOnTheCachedOverviewAndPausesOffscreen()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            form.Update(s => s with { QuotaStyle = QuotaStyle.WaterLevel, Pinned = true });
+            var work = new Rectangle(0, 0, 1200, 900);
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance;
+            var timer = (System.Windows.Forms.Timer)typeof(DashboardForm).GetField("_timer", flags)!.GetValue(form)!;
+            var water = typeof(DashboardForm).GetField("_water", flags)!;
+            var frame = typeof(DashboardForm).GetField("_gaugeFrame", flags)!;
+            GaugeFrame Current() => (GaugeFrame)frame.GetValue(form)!;
+            void PumpUntil(Func<bool> ready)
+            {
+                var limit = DateTime.UtcNow.AddSeconds(3);
+                while (!ready() && DateTime.UtcNow < limit)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(5);
+                }
+                Assert.True(ready());
+            }
+
+            bool motion = SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast;
+            form.Open(work);
+            PumpUntil(() => form.Opacity == 1);
+            using var first = new Bitmap(form.Width, form.Height);
+            using var second = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(first, form.ClientRectangle);
+            var cached = form.RasterCount;
+            var glyphs = Assert.IsType<WaterDigits>(water.GetValue(form));
+            Assert.Equal(motion, timer.Enabled);
+            if (motion)
+            {
+                var initial = Current().WavePhase!.Value;
+                PumpUntil(() => Math.Abs(Current().WavePhase!.Value - initial) is > .18f and < .82f);
+                form.DrawToBitmap(second, form.ClientRectangle);
+                var scale = form.Width / (float)DashboardLayout.Width;
+                var strip = glyphs.SurfaceBounds(form.LayoutMap.Hero.Y);
+                bool changed = false;
+                for (int x = (int)(strip.Left * scale); x < strip.Right * scale; x++)
+                for (int y = (int)(strip.Top * scale); y < strip.Bottom * scale; y++)
+                    changed |= first.GetPixel(x, y) != second.GetPixel(x, y);
+                Assert.True(changed);
+                Assert.Same(glyphs, water.GetValue(form));
+                Assert.Equal(cached, form.RasterCount);
+                Assert.Equal(Plus.RemainingPercent, Current().Percent);
+            }
+            form.Update(s => s with { Snapshot = Plus with { RemainingPercent = 36, UsedPercent = 64 } });
+            PumpUntil(() => !Current().Changing);
+            form.DrawToBitmap(second, form.ClientRectangle);
+            Assert.Equal(motion, Current().WavePhase.HasValue);
+            Assert.Equal(motion, timer.Enabled);
+            form.Execute(DashAction.Account);
+            PumpUntil(() => !timer.Enabled);
+            Assert.Null(water.GetValue(form));
+            form.Execute(DashAction.Overview);
+            PumpUntil(() => !motion || Current().WavePhase.HasValue);
+            form.Hide();
+            Assert.False(timer.Enabled);
+            form.Open(work, false);
+            form.DrawToBitmap(second, form.ClientRectangle);
+            Assert.False(timer.Enabled);
+            Assert.False(Current().Moving);
         });
     }
 

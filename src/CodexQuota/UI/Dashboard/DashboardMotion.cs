@@ -7,21 +7,27 @@ using CodexQuota.SystemIntegration;
 namespace CodexQuota.UI.Dashboard;
 
 internal readonly record struct GaugeFrame(float Percent, float Light = 0, float Pulse = 0,
-    int Delay = 0, bool Changing = false)
+    int Delay = 0, bool Changing = false, float? WavePhase = null)
 {
-    internal bool Moving => Changing || Light > 0 || Pulse > 0;
+    internal bool Moving => Changing || Light > 0 || Pulse > 0 || WavePhase.HasValue;
 
-    internal static GaugeFrame At(int target, long elapsedMs, float? from = null,
-        QuotaStyle style = QuotaStyle.AnimatedRing)
+    internal static GaugeFrame At(int target, long nowMs, float? from = null,
+        QuotaStyle style = QuotaStyle.AnimatedRing, long startedMs = 0)
     {
         if (style == QuotaStyle.OriginalRing) return new(target);
+        var elapsedMs = nowMs - startedMs;
         if (style == QuotaStyle.WaterLevel)
         {
-            // The level follows real changes only. No idle wave or refresh pulse.
+            // Keep the ripple clock independent of changes to the reading.
             const int transition = 540;
-            if (from is not { } start || elapsedMs >= transition) return new(target);
-            var fraction = Smooth(elapsedMs / (float)transition);
-            return new(start + (target - start) * fraction, Delay: 16, Changing: true);
+            const int wavePeriod = 2600;
+            var wave = nowMs % wavePeriod / (float)wavePeriod;
+            if (from is { } start && elapsedMs < transition)
+            {
+                var fraction = Smooth(elapsedMs / (float)transition);
+                return new(start + (target - start) * fraction, Delay: 16, Changing: true, WavePhase: wave);
+            }
+            return target is > 0 and < 100 ? new(target, Delay: 33, WavePhase: wave) : new(target);
         }
         if (from is { } previous)
         {
@@ -86,9 +92,15 @@ internal sealed partial class DashboardForm
             _animate && State.Refreshing ? 33 : Flying ? 50 : int.MaxValue;
         if (_animate && _outgoing == null && State.Page == DashPage.Overview && State.Snapshot is { } quota)
         {
-            var frame = GaugeFrame.At(quota.RemainingPercent, Environment.TickCount64 - _gaugeStart,
-                _gaugeFrom, State.QuotaStyle);
-            if (_gaugeFrame.Moving || frame.Moving) Invalidate(ToClient(QuotaGauge.Bounds(LayoutMap.Hero.Y)));
+            var frame = GaugeFrame.At(quota.RemainingPercent, Environment.TickCount64,
+                _gaugeFrom, State.QuotaStyle, _gaugeStart);
+            if (_gaugeFrame.Moving || frame.Moving)
+            {
+                var region = _water != null && frame.WavePhase.HasValue && !frame.Changing && !_gaugeFrame.Changing
+                    ? _water.SurfaceBounds(LayoutMap.Hero.Y)
+                    : QuotaGauge.Bounds(LayoutMap.Hero.Y);
+                Invalidate(ToClient(region));
+            }
             if (_gaugeFrom != null && !frame.Changing) SettleGauge();
             _gaugeFrame = frame;
             if (frame.Delay > 0) delay = Math.Min(delay, frame.Delay);
@@ -116,7 +128,7 @@ internal sealed partial class DashboardForm
     // value once, including before the layer is handed off to a page or theme wipe.
     private void SettleGauge()
     {
-        if (_gaugeFrom != null && _layer != null)
+        if (_gaugeFrom != null && _layer != null && !LiveWater)
         {
             using var g = Graphics.FromImage(_layer);
             using var d = new DashCanvas(g, DashboardColors.For(_theme), _fit.Scale);
@@ -160,8 +172,7 @@ internal sealed partial class DashboardForm
         var start = IsChangingTheme ? 1 - ThemeProgress : 0;
         EndTransition();
         if (!_animate || !Visible || _opening || _layer == null) return;
-        _outgoing = _layer;
-        _layer = null;
+        CaptureOutgoing();
         _themeStart = start;
         _blend.Restart();
     }

@@ -12,6 +12,9 @@ internal sealed partial class DashboardForm : Form
     private readonly Stopwatch _motion = new();
     private readonly ToolTip _tips = new() { InitialDelay = 480, ReshowDelay = 100, ShowAlways = true };
     private Bitmap? _layer;
+    private WaterDigits? _water;
+    private bool LiveWater => State.Page == DashPage.Overview && State.QuotaStyle == QuotaStyle.WaterLevel &&
+        State.Snapshot?.RemainingPercent is > 0 and < 100;
     private Image? _wallpaper;
     private Bitmap? _defaultCover;
     private Bitmap? _alternateCover;
@@ -134,17 +137,15 @@ internal sealed partial class DashboardForm : Form
         if (FocusAction is { } key && !nextLayout.Has(key)) FocusAction = null;
         var blend = changedPage && !changedAccount && Visible && _animate && !_opening && _layer != null &&
             nextLayout.Height == LayoutMap.Height;
+        if (blend)
+        {
+            CaptureOutgoing();
+            _blend.Restart();
+        }
         State = next;
         LayoutMap = nextLayout;
         if (newMinute && !Flying) StartFlight();
         UpdateDescription();
-        if (blend)
-        {
-            _outgoing?.Dispose();
-            _outgoing = _layer;
-            _layer = null;
-            _blend.Restart();
-        }
         Dirty();
         if (Visible) Fit();
         ScheduleAnimation();
@@ -271,9 +272,31 @@ internal sealed partial class DashboardForm : Form
 
     private void Dirty()
     {
+        _water?.Dispose();
+        _water = null;
         _layer?.Dispose();
         _layer = null;
         if (Visible) Invalidate();
+    }
+
+    private void PaintWater(Graphics graphics)
+    {
+        _water ??= new WaterDigits(State.Snapshot!.RemainingPercent, GaugeColors);
+        using var d = new DashCanvas(graphics, DashboardColors.For(_theme), _fit.Scale);
+        QuotaGauge.DrawWater(d, LayoutMap.Hero.Y, GaugeColors, _water, _gaugeFrame.WavePhase ?? 0);
+    }
+
+    private void CaptureOutgoing()
+    {
+        // Freeze the moving surface into the old page before it fades or wipes away.
+        if (_layer != null && LiveWater)
+        {
+            using var g = Graphics.FromImage(_layer);
+            PaintWater(g);
+        }
+        _outgoing?.Dispose();
+        _outgoing = _layer;
+        _layer = null;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -282,17 +305,20 @@ internal sealed partial class DashboardForm : Form
         if (_layer == null)
         {
             _layer = DashboardRenderer.Render(State, LayoutMap, _theme, _fit.Scale, CurrentCover(), _overlay, _placement,
-                usingDefault: _wallpaper == null, valley: _valley, deferGauge: _gaugeFrom != null);
+                usingDefault: _wallpaper == null, valley: _valley, deferGauge: _gaugeFrom != null || LiveWater);
             RasterCount++;
         }
         e.Graphics.DrawImageUnscaled(_layer, 0, 0);
+        var gaugeBounds = ToClient(QuotaGauge.Bounds(LayoutMap.Hero.Y));
+        if (LiveWater && _gaugeFrom == null && e.ClipRectangle.IntersectsWith(gaugeBounds))
+            PaintWater(e.Graphics);
         var night = DrawTransition(e.Graphics);
         using var d = new DashCanvas(e.Graphics, DashboardColors.For(_theme), _fit.Scale);
-        var gaugeBounds = ToClient(QuotaGauge.Bounds(LayoutMap.Hero.Y));
         if (_outgoing == null && _gaugeFrame.Moving && e.ClipRectangle.IntersectsWith(gaugeBounds))
         {
             if (_gaugeFrame.Changing)
-                QuotaGauge.Draw(d, LayoutMap.Hero.Y, GaugeColors, State.QuotaStyle, _gaugeFrame.Percent);
+                QuotaGauge.Draw(d, LayoutMap.Hero.Y, GaugeColors, State.QuotaStyle, _gaugeFrame.Percent,
+                    _gaugeFrame.WavePhase ?? 0);
             if (State.QuotaStyle == QuotaStyle.AnimatedRing)
                 QuotaRing.Highlight(d, LayoutMap.Hero.Y, GaugeColors, _gaugeFrame);
         }
@@ -344,6 +370,7 @@ internal sealed partial class DashboardForm : Form
         if (disposing && !IsDisposed)
         {
             CancelDevice();
+            _water?.Dispose();
             _layer?.Dispose();
             _outgoing?.Dispose();
             _wallpaper?.Dispose();
