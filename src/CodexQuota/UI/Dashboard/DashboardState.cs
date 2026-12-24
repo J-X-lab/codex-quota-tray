@@ -37,6 +37,7 @@ internal sealed record DashboardState
     internal LocalUsageRange LocalRange { get; init; } = LocalUsageRange.Hours24;
     internal LoadState DeviceState { get; init; }
     internal LocalUsageReport? Device { get; init; }
+    internal LocalUsageDay? SelectedDay { get; private init; }
     internal ModelUsage? SelectedModel { get; init; }
     internal int ModelOffset { get; init; }
     internal AccountUsageSummary? Summary { get; init; }
@@ -54,7 +55,14 @@ internal sealed record DashboardState
         (info.NextResetExpiry is null || info.NextResetExpiry > Now);
     internal bool ExpiredBatch => Snapshot?.Benefits is { ResetCount: > 1, NextResetExpiry: { } expiry } && expiry <= Now;
     internal bool HasExtras => ExpiredBatch || HasVoucher || Snapshot?.Benefits?.CreditBalance > 0;
-    internal bool ShowModelPages => Device?.Models.Count > 3;
+    internal IReadOnlyList<ModelUsage> ModelRows => SelectedDay?.Models ?? Device?.Models ?? [];
+    internal bool ShowModelPages => ModelRows.Count > 3;
+    internal TokenTotals? LocalTotals => SelectedDay?.Bucket.Totals ??
+        (Device?.Totals.Responses > 0 ? Device.Totals : null);
+    internal TokenTotals ModelTotals(ModelUsage model) =>
+        SelectedDay is { } day ? model.ByBucket[day.Index] : model.Totals;
+    internal TokenTotals? DisplayedTotals => SelectedModel is { } model ? ModelTotals(model) : LocalTotals;
+
     internal PlotSeries Series(PlotKind kind) => kind switch
     {
         PlotKind.Quota => QuotaPlot,
@@ -76,25 +84,47 @@ internal sealed record DashboardState
 
     internal DashboardState WithLocal(LocalUsageReport report)
     {
-        var offset = Math.Clamp(ModelOffset, 0, Math.Max(0, (report.Models.Count - 1) / 3 * 3));
-        ModelUsage? selection = null;
-        if (SelectedModel != null)
+        // A refresh after midnight shifts the bucket indexes. Follow the Beijing date.
+        LocalUsageDay? day = null;
+        if (SelectedDay != null && report.Range == LocalRange && report.Totals.Responses > 0)
         {
-            for (var i = 0; i < report.Models.Count; i++)
-            {
-                if (report.Models[i].Model != SelectedModel.Model) continue;
-                selection = report.Models[i];
-                offset = i / 3 * 3;
-                break;
-            }
+            var index = Enumerable.Range(0, report.Buckets.Count)
+                .FirstOrDefault(i => report.Buckets[i].Start == SelectedDay.Bucket.Start, -1);
+            if (index >= 0) day = report.ForDay(index);
         }
         return (this with
         {
             Device = report,
             DeviceState = LoadState.Loaded,
             LocalRange = report.Range,
-            ModelOffset = offset
-        }).Filter(selection);
+            SelectedDay = day
+        }).BindModels(day == null && SelectedDay != null ? 0 : ModelOffset);
+    }
+
+    internal DashboardState SelectDay(int? index)
+    {
+        if (index == SelectedDay?.Index) return this;
+        var day = index is { } i && Device is { HasDailyBuckets: true } report ? report.ForDay(i) : null;
+        var next = this with { SelectedDay = day, ModelOffset = 0 };
+        return SelectedModel == null ? next : next.BindModels(0);
+    }
+
+    private DashboardState BindModels(int offset)
+    {
+        var rows = ModelRows;
+        offset = Math.Clamp(offset, 0, Math.Max(0, (rows.Count - 1) / 3 * 3));
+        ModelUsage? selection = null;
+        if (SelectedModel != null)
+        {
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Model != SelectedModel.Model) continue;
+                selection = rows[i];
+                offset = i / 3 * 3;
+                break;
+            }
+        }
+        return (this with { ModelOffset = offset }).Filter(selection);
     }
 
     internal DashboardState Filter(ModelUsage? model) => this with

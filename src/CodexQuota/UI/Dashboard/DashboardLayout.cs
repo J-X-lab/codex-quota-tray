@@ -126,15 +126,14 @@ internal sealed class DashboardLayout
         Models = new(16, Stats.Bottom + 10, Width - 32, 132);
         if (s.DeviceState == LoadState.Failed)
             Button(DashAction.LocalRetry, 152, Models.Top + 59, 96, 32, "重新读取");
-        if (s.Device is { } report)
+        var rows = s.ModelRows;
+        var date = s.SelectedDay is { } day ? $"{day.Bucket.Start:MM/dd} · " : "";
+        for (var i = 0; i < 3 && s.ModelOffset + i < rows.Count; i++)
         {
-            for (var i = 0; i < 3 && s.ModelOffset + i < report.Models.Count; i++)
-            {
-                var row = report.Models[s.ModelOffset + i];
-                var active = row.Model == s.SelectedModel?.Model;
-                Button(DashAction.ModelFirst + i, 24, Models.Top + 33 + i * 30, 352, 28,
-                    $"{row.Model} · {row.Totals.Total:N0} Token · {(active ? "取消筛选" : "查看明细")}", active);
-            }
+            var row = rows[s.ModelOffset + i];
+            var active = row.Model == s.SelectedModel?.Model;
+            Button(DashAction.ModelFirst + i, 24, Models.Top + 33 + i * 30, 352, 28,
+                $"{date}{row.Model} · {s.ModelTotals(row).Total:N0} Token · {(active ? "取消筛选" : "查看明细")}", active);
         }
         if (s.ShowModelPages)
         {

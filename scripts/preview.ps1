@@ -3,9 +3,9 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $project = Join-Path $root 'src\CodexQuota\CodexQuota.csproj'
 $output = Join-Path $root 'artifacts\v2-preview'
-$intermediate = Join-Path $root 'artifacts\build-preview-12'
+$intermediate = Join-Path $root 'artifacts\build-preview-13'
 $package = Join-Path $intermediate 'package'
-$name = 'CodexQuota-net8-x64-v2.0-preview.12.exe'
+$name = 'CodexQuota-net8-x64-v2.0-preview.13.exe'
 $target = Join-Path $output $name
 
 foreach ($path in @((Join-Path $root 'artifacts'), $output, $intermediate, $package, $target)) {
@@ -28,7 +28,7 @@ dotnet publish $project `
 
 if ($LASTEXITCODE -ne 0) { throw "Preview build failed: $LASTEXITCODE" }
 $file = Get-Item -LiteralPath (Join-Path $package 'CodexQuota.exe')
-if ($file.Length -eq 0 -or $file.VersionInfo.ProductVersion -notlike '2.0.0-preview.12*' -or
+if ($file.Length -eq 0 -or $file.VersionInfo.ProductVersion -notlike '2.0.0-preview.13*' -or
     (Get-ChildItem -LiteralPath $package -File -Filter '*.dll')) {
     throw 'Unexpected preview version or package contents.'
 }

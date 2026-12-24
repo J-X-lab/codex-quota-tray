@@ -334,6 +334,37 @@ public class DashboardRenderTests
     }
 
     [Fact]
+    public void SelectedDayShowsTheDailySharesEvenWhenOneModelIsFiltered()
+    {
+        var timeline = new UsageTimeline(LocalUsageRange.Days7, Now, TimeZoneInfo.Utc);
+        for (var i = 0; i < 7; i++)
+        {
+            if (i == 4) continue;
+            var input = (i + 1) * 30_000_000;
+            timeline.Add(new(Guid.NewGuid(), Now.AddDays(-i), "gpt-6.3-astra",
+                new(input, input / 2, 1_000_000, 140_000, input + 1_000_000, 1)));
+        }
+        timeline.Add(new(Guid.NewGuid(), Now.AddDays(-1), "codex-auto-review",
+            new(138_000_000, 132_000_000, 1_000_000, 275_000, 139_000_000, 1)));
+        var selected = (State(Plus) with { Page = DashPage.Device }).WithLocal(timeline.Build(false)).SelectDay(5);
+        var filtered = selected.Filter(selected.ModelRows[0]);
+        Assert.Equal(139_000_000, filtered.DisplayedTotals?.Total);
+        Assert.Equal(200_000_000, filtered.LocalTotals?.Total);
+        foreach (var state in new[] { selected, filtered })
+        {
+            var layout = DashboardLayout.Build(state);
+            using var view = DashboardRenderer.Render(state, layout, ResolvedTheme.Light, 1f);
+            using var graphics = Graphics.FromImage(view);
+            using var d = new DashCanvas(graphics, DashboardColors.LightTheme, 1);
+            DashboardRenderer.Overlay(d, layout, state, null, null, new(PlotKind.Device, 5, true), 0);
+            var y = layout.Models.Top + 33 + 13;
+            Assert.Equal(d.C.Token, view.GetPixel(186 + 44, y));
+            Assert.Equal(d.C.Soft, view.GetPixel(186 + 52, y));
+            Save(view, state.SelectedModel == null ? "Device-SelectedDay" : "Device-SelectedDayModel");
+        }
+    }
+
+    [Fact]
     public void PreviewUsesTheActualRendererForLightDarkAndFilteredModel()
     {
         var demo = Plus with { Benefits = new("Plus", null, 1, Now.AddDays(2)) };

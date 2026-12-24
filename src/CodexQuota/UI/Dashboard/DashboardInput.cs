@@ -27,15 +27,15 @@ internal sealed partial class DashboardForm
                 break;
             case DashAction.LocalRetry: RefreshDevice(); break;
             case >= DashAction.ModelFirst and <= DashAction.ModelThird:
-                if (!LayoutMap.Has(action) || State.Device is null) return;
-                var model = State.Device.Models[State.ModelOffset + (action - DashAction.ModelFirst)];
+                if (!LayoutMap.Has(action)) return;
+                var model = State.ModelRows[State.ModelOffset + (action - DashAction.ModelFirst)];
                 Update(s => s.Filter(model == s.SelectedModel ? null : model));
                 break;
             case DashAction.PreviousModels or DashAction.NextModels:
-                if (State.Device is not { Models.Count: > 3 } device) return;
-                var pages = (device.Models.Count + 2) / 3;
+                if (!State.ShowModelPages) return;
+                var pages = (State.ModelRows.Count + 2) / 3;
                 var step = action == DashAction.NextModels ? 1 : -1;
-                Update(s => s with { ModelOffset = (s.ModelOffset / 3 + step + pages) % pages * 3, SelectedModel = null, LocalPlot = PlotSeries.Local(device) });
+                Update(s => s.Filter(null) with { ModelOffset = (s.ModelOffset / 3 + step + pages) % pages * 3 });
                 break;
             default:
                 if (LayoutMap.Has(action)) Command?.Invoke(action);
@@ -110,7 +110,7 @@ internal sealed partial class DashboardForm
 
     private void SetProbe(ChartProbe? next)
     {
-        if (next is { Locked: true, Kind: PlotKind.Device, Anchor: null } && State.Device is { } report)
+        if (next is { Locked: true, Kind: PlotKind.Device, Anchor: null } && State.Device is { HasDailyBuckets: false } report)
         {
             var i = next.Index;
             var start = report.Buckets[i].Start;
@@ -125,6 +125,10 @@ internal sealed partial class DashboardForm
         if (next == Probe) return;
         var old = Probe;
         Probe = next;
+        if (next is { Locked: true, Kind: PlotKind.Device } && State.Device?.HasDailyBuckets == true)
+            Update(s => s.SelectDay(next.Index));
+        else if (State.SelectedDay != null)
+            Update(s => s.SelectDay(null));
         foreach (var plot in LayoutMap.Plots)
             if (plot.Kind == old?.Kind || plot.Kind == next?.Kind)
                 Invalidate(ToClient(plot.Card));
@@ -149,6 +153,8 @@ internal sealed partial class DashboardForm
     private ChartProbe? RemapProbe(DashboardState next, DashboardLayout layout)
     {
         if (Probe is not { } point || !layout.Plots.Any(p => p.Kind == point.Kind)) return null;
+        if (point is { Kind: PlotKind.Device, Locked: true } && State.Device?.HasDailyBuckets == true)
+            return next.SelectedDay is { } day ? point with { Index = day.Index } : null;
         var changed = point.Kind switch
         {
             PlotKind.Quota => State.QuotaRange != next.QuotaRange ||
@@ -223,7 +229,7 @@ internal sealed partial class DashboardForm
 
     private void StepFocus(int step)
     {
-        SetProbe(null);
+        if (State.SelectedDay == null) SetProbe(null);
         var buttons = LayoutMap.Targets;
         var current = -1;
         for (var i = 0; i < buttons.Count; i++)

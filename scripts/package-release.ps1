@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^\d+\.\d+\.\d+(-preview\.\d+)?$')]
-    [string] $Version = '2.0.0-preview.12',
+    [string] $Version = '2.0.0-preview.13',
     [ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$')]
     [string] $ReleaseRepository = 'J-X-lab/codex-quota-tray'
 )

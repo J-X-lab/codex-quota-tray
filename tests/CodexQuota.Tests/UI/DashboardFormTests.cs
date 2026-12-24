@@ -78,6 +78,122 @@ public class DashboardFormTests
         });
     }
 
+    [Theory]
+    [InlineData(7)]
+    [InlineData(30)]
+    public void LockedLocalDayDrivesTotalsModelRankingAndHitTargetsWithoutRereading(int days)
+    {
+        Sta(() =>
+        {
+            var reads = 0;
+            var midnight = DateTimeOffset.Parse("2026-12-21T16:00:00Z");
+            var first = new TokenTotals(70, 35, 10, 4, 80, 1);
+            var second = new TokenTotals(18, 6, 2, 1, 20, 1);
+            using var form = new DashboardForm((range, _) =>
+            {
+                reads++;
+                var timeline = new UsageTimeline(range, midnight.AddHours(2), TimeZoneInfo.Utc);
+                timeline.Add(new(Guid.NewGuid(), midnight.AddSeconds(-1), "alpha", new(300, 0, 0, 0, 300, 1)));
+                timeline.Add(new(Guid.NewGuid(), midnight.AddMinutes(-5), "gamma", second));
+                timeline.Add(new(Guid.NewGuid(), midnight, "beta", first));
+                timeline.Add(new(Guid.NewGuid(), midnight.AddMinutes(1), "alpha", second));
+                return Task.FromResult(timeline.Build(false));
+            });
+            form.Open(new(0, 0, 1200, 900), false);
+            form.Execute(DashAction.Device);
+            form.Execute(days == 7 ? DashAction.LocalWeek : DashAction.LocalMonth);
+            var bounds = Assert.Single(form.LayoutMap.Plots).Bounds;
+            var last = new Point(bounds.Right - 2, bounds.Top + 15);
+            var previous = new Point(last.X - bounds.Width / days, last.Y);
+            var fullPlot = form.State.LocalPlot;
+            form.Inspect(last, false);
+            Assert.Null(form.State.SelectedDay);
+            Assert.Equal(420, form.State.DisplayedTotals?.Total);
+            Assert.Equal("alpha", form.State.ModelRows[0].Model);
+            form.Inspect(last, true);
+            Assert.Same(fullPlot, form.State.LocalPlot);
+            Assert.Equal(midnight, form.State.SelectedDay?.Bucket.Start);
+            Assert.Equal(new TokenTotals(88, 41, 12, 5, 100, 2), form.State.DisplayedTotals);
+            Assert.Equal(["beta", "alpha"], form.State.ModelRows.Select(m => m.Model));
+            Assert.False(form.LayoutMap.Has(DashAction.ModelThird));
+            var top = Assert.Single(form.LayoutMap.Targets, t => t.Action == DashAction.ModelFirst);
+            Assert.Contains("12/22 · beta · 80 Token", top.Title);
+            form.Execute(DashAction.ModelSecond);
+            Assert.Equal("alpha", form.State.SelectedModel?.Model);
+            Assert.Equal(second, form.State.DisplayedTotals);
+            Assert.Equal(100, form.State.LocalTotals?.Total);
+            Assert.Equal(days, form.State.LocalPlot.Points.Count);
+            Assert.Equal(320, form.State.LocalPlot.Points.Sum(p => p.Value));
+            Assert.True(form.Probe?.Locked);
+            form.Execute(DashAction.ModelSecond);
+            form.Inspect(previous, true);
+            Assert.Equal(["alpha", "gamma"], form.State.ModelRows.Select(m => m.Model));
+            Assert.Equal(320, form.State.DisplayedTotals?.Total);
+            form.Inspect(previous, true);
+            Assert.Null(form.State.SelectedDay);
+            Assert.Equal(420, form.State.DisplayedTotals?.Total);
+            form.HandleKey(Keys.Right);
+            form.Execute(DashAction.ModelFirst);
+            form.HandleKey(Keys.Left);
+            Assert.Null(form.State.SelectedModel);
+            Assert.Equal(320, form.State.DisplayedTotals?.Total);
+            form.HandleKey(Keys.Left);
+            Assert.Empty(form.State.ModelRows);
+            Assert.False(form.LayoutMap.Has(DashAction.ModelFirst));
+            Assert.Equal(default(TokenTotals), form.State.DisplayedTotals);
+            form.HandleKey(Keys.Escape);
+            Assert.Equal(420, form.State.DisplayedTotals?.Total);
+            Assert.Equal(2, reads);
+            form.Inspect(last, true);
+            form.Execute(DashAction.LocalDay);
+            Assert.Null(form.Probe);
+            Assert.Null(form.State.SelectedDay);
+            Assert.Equal(420, form.State.DisplayedTotals?.Total);
+        });
+    }
+
+    [Fact]
+    public void LocalDayKeepsDateAndModelPageAcrossMidnightAndClearsOutsideTheRange()
+    {
+        Sta(() =>
+        {
+            var at = DateTimeOffset.Parse("2026-12-22T15:59:00Z");
+            LocalUsageReport Report(DateTimeOffset now)
+            {
+                var timeline = new UsageTimeline(LocalUsageRange.Days7, now, TimeZoneInfo.Utc);
+                foreach (var name in new[] { "d", "b", "c", "a" })
+                    timeline.Add(new(Guid.NewGuid(), at, name, new(10, 0, 0, 0, 10, 1)));
+                timeline.Add(new(Guid.NewGuid(), at.AddDays(-1), "other", new(50, 0, 0, 0, 50, 1)));
+                timeline.Add(new(Guid.NewGuid(), at.AddSeconds(10), "a", new(20, 0, 0, 0, 20, 1)));
+                timeline.Add(new(Guid.NewGuid(), now, "a", new(5, 0, 0, 0, 5, 1)));
+                return timeline.Build(false);
+            }
+            using var form = new DashboardForm();
+            form.Update(s => s.WithLocal(Report(at)) with { Page = DashPage.Device });
+            form.HandleKey(Keys.Right);
+            Assert.True(form.State.ShowModelPages);
+            form.Execute(DashAction.NextModels);
+            Assert.False(form.LayoutMap.Has(DashAction.ModelSecond));
+            form.Execute(DashAction.ModelFirst);
+            Assert.Equal("d", form.State.SelectedModel?.Model);
+            form.Update(s => s.WithLocal(Report(at.AddMinutes(2))));
+            Assert.Equal(5, form.Probe?.Index);
+            Assert.Equal(3, form.State.ModelOffset);
+            Assert.Equal(60, form.State.LocalTotals?.Total);
+            Assert.Equal(10, form.State.DisplayedTotals?.Total);
+            Assert.Contains("12/22", form.AccessibleDescription);
+            form.Execute(DashAction.PreviousModels);
+            Assert.Equal(60, form.State.DisplayedTotals?.Total);
+            form.Update(s => s.WithLocal(Report(at.AddDays(7))));
+            Assert.Null(form.Probe);
+            Assert.Null(form.State.SelectedDay);
+            Assert.Equal(5, form.State.DisplayedTotals?.Total);
+            form.HandleKey(Keys.Right);
+            form.Execute(DashAction.Overview);
+            Assert.Null(form.State.SelectedDay);
+        });
+    }
+
     [Fact]
     public void LocalTodayButtonShowsBeijingIntervalsAndClearsThePreviousSelection()
     {
@@ -106,6 +222,8 @@ public class DashboardFormTests
             Assert.Contains("01:00–01:12", form.AccessibleDescription);
             form.HandleKey(Keys.Left);
             Assert.Contains("00:00–01:00", form.AccessibleDescription);
+            Assert.Null(form.State.SelectedDay);
+            Assert.Equal(40, form.State.DisplayedTotals?.Total);
             form.Execute(DashAction.LocalDay);
             Assert.Equal(LocalUsageRange.Hours24, form.State.Device?.Range);
             Assert.Null(form.Probe);

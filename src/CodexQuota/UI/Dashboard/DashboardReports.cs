@@ -53,9 +53,11 @@ internal static partial class DashboardRenderer
     {
         var data = s.Device;
         var model = s.SelectedModel;
-        TokenTotals? totals = model?.Totals ?? (data?.Totals.Responses > 0 ? data.Totals : null);
+        var totals = s.DisplayedTotals;
         var y = layout.Hero.Y;
-        d.Label(model?.Model ?? "本机 Token", 34, y + 10, 193, 17, 12, model == null ? cover.Text : cover.Accent, true);
+        var caption = model?.Model ?? "本机 Token";
+        if (s.SelectedDay is { } day) caption = $"{day.Bucket.Start:MM/dd} · {caption}";
+        d.Label(caption, 34, y + 10, 193, 17, 12, model == null ? cover.Text : cover.Accent, true);
         d.Label(Amount(totals?.Total), 32, y + 24, 210, 38, 27, cover.Primary, true, latin: true);
         d.Label(totals is null ? "—" : $"{totals.Value.Responses:N0} 次响应", 228, y + 8, 138, 23, 13, cover.Accent, true, Right);
         d.Label(data?.IsPartial == true ? "本机多账号 · 部分记录" : "本机全部账号", 218, y + 33, 148, 21,
@@ -74,28 +76,33 @@ internal static partial class DashboardRenderer
     private static void Models(DashCanvas d, Rectangle r, DashboardState s)
     {
         d.Panel(r);
-        d.Label("模型用量", 32, r.Top + 4, 126, 28, 14, d.C.Primary, true);
-        if (s.Device is not { Models.Count: > 0 } report)
+        var title = s.SelectedDay is { } day ? $"模型用量 · {day.Bucket.Start:MM/dd}" : "模型用量";
+        d.Label(title, 32, r.Top + 4, 126, 28, 14, d.C.Primary, true);
+        var rows = s.ModelRows;
+        if (rows.Count == 0)
         {
             if (s.DeviceState == LoadState.Failed) return;
-            var text = s.DeviceState == LoadState.Loading ? "正在整理本机记录…" : "暂无可用的模型明细";
+            var text = s.SelectedDay != null ? "当天暂无模型用量" :
+                s.DeviceState == LoadState.Loading ? "正在整理本机记录…" : "暂无可用的模型明细";
             d.Label(text, 30, r.Top + 51, 340, 32, 13, d.C.Muted, false, Center);
             return;
         }
-        var label = s.ShowModelPages ? $"{s.ModelOffset / 3 + 1} / {(report.Models.Count + 2) / 3}" : s.SelectedModel == null ? "点击模型筛选" : "再次点击取消筛选";
+        var label = s.ShowModelPages ? $"{s.ModelOffset / 3 + 1} / {(rows.Count + 2) / 3}" : s.SelectedModel == null ? "点击模型筛选" : "再次点击取消筛选";
         d.Label(label, 160, r.Top + 4, s.ShowModelPages ? 137 : 207, 28, 12, d.C.Muted, false, Right);
-        var total = report.Totals.Total;
-        for (var i = 0; i < 3 && i + s.ModelOffset < report.Models.Count; i++)
+        var total = s.LocalTotals?.Total ?? 0;
+        for (var i = 0; i < 3 && i + s.ModelOffset < rows.Count; i++)
         {
-            var model = report.Models[i + s.ModelOffset];
+            var model = rows[i + s.ModelOffset];
+            var amount = s.ModelTotals(model).Total;
             var y = r.Top + 33 + i * 30;
-            var ratio = total > 0 ? (double)model.Totals.Total / total : 0;
+            var ratio = total > 0 ? (double)amount / total : 0;
             var selected = model.Model == s.SelectedModel?.Model;
             if (selected) d.Round(new(24, y, 352, 28), 7, Color.FromArgb(28, d.C.Token));
             d.Label(model.Model, 32, y, 152, 26, 13, selected ? d.C.Token : d.C.Text, true, latin: true);
             d.Track(new(186, y + 11, 68, 5), ratio, d.C.Soft, d.C.Token);
-            d.Label(DashText.Compact(model.Totals.Total), 257, y, 66, 26, 12, d.C.Text, false, Right, true);
-            d.Label($"{ratio * 100:0}%", 324, y, 43, 26, 13, d.C.Primary, true, Right, true);
+            d.Label(DashText.Compact(amount), 257, y, 66, 26, 12, d.C.Text, false, Right, true);
+            var share = s.SelectedDay == null ? $"{ratio * 100:0}%" : $"{ratio * 100:0.#}%";
+            d.Label(share, 324, y, 43, 26, 13, d.C.Primary, true, Right, true);
         }
     }
 }

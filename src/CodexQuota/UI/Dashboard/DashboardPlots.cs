@@ -67,6 +67,8 @@ internal static partial class DashboardRenderer
             LocalUsageRange.Hour1 => "每分钟",
             LocalUsageRange.Hours6 => "每 10 分钟",
             LocalUsageRange.Hours24 or LocalUsageRange.Today => "每小时",
+            _ when s.SelectedDay != null => "再点取消",
+            _ when s.LocalPlot.Points.Count > 0 => "点选日期",
             _ => "每天"
         };
         d.Label(step, 215, y + 6, 152, 29, 12, d.C.Muted, false, Right);

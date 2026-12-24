@@ -21,6 +21,13 @@ public sealed record LocalUsageReport(
 {
     internal bool HasDailyBuckets => Range is LocalUsageRange.Days7 or LocalUsageRange.Days30;
 
+    // Keep the original model series so clicking a row can still show its full timeline.
+    internal LocalUsageDay ForDay(int index) => new(index, Buckets[index], Models
+        .Where(model => model.ByBucket.ContainsKey(index))
+        .OrderByDescending(model => model.ByBucket[index].Total)
+        .ThenBy(model => model.Model, StringComparer.Ordinal)
+        .ToArray());
+
     internal LocalUsageReport ForModel(ModelUsage model) => this with
     {
         Totals = model.Totals,
@@ -28,6 +35,8 @@ public sealed record LocalUsageReport(
             new UsageBucket(bucket.Start, model.ByBucket.GetValueOrDefault(index))).ToArray()
     };
 }
+
+internal sealed record LocalUsageDay(int Index, UsageBucket Bucket, IReadOnlyList<ModelUsage> Models);
 
 public sealed record UsageBucket(DateTimeOffset Start, TokenTotals Totals);
 public sealed record ModelUsage(string Model, TokenTotals Totals)

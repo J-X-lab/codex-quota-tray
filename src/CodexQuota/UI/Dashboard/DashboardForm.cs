@@ -127,9 +127,11 @@ internal sealed partial class DashboardForm : Form
             Cursor = Cursors.Default;
             _tips.SetToolTip(this, null);
         }
-        var nextLayout = DashboardLayout.Build(next);
         var changedAccount = State.Snapshot?.AccountStamp != next.Snapshot?.AccountStamp ||
             State.Snapshot != null && next.Snapshot == null;
+        if (next.SelectedDay != null && (changedPage || changedAccount || next.Device == null))
+            next = next.SelectDay(null);
+        var nextLayout = DashboardLayout.Build(next);
         var changedStyle = State.QuotaStyle != next.QuotaStyle;
         UpdateGauge(next, changedPage || changedAccount || changedStyle);
         if (changedPage || changedAccount || changedStyle || nextLayout.Height != LayoutMap.Height) EndTransition();
@@ -345,7 +347,7 @@ internal sealed partial class DashboardForm : Form
             EndTransition();
             ReleaseAlternateCover();
             CancelDevice();
-            Probe = null;
+            SetProbe(null);
             FocusAction = null;
             _hover = null;
             _tips.Hide(this);
