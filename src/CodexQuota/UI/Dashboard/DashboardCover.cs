@@ -8,12 +8,13 @@ internal static partial class DashboardRenderer
 {
     internal static void DrawCoverPreview(Graphics graphics, Rectangle bounds, ResolvedTheme theme,
         Image? image, int darkness, bool dual, CoverPlacement? placement = null, bool usingDefault = false,
-        bool valley = false)
+        bool valley = false, QuotaStyle quotaStyle = QuotaStyle.AnimatedRing)
     {
         var now = DateTimeOffset.Now;
         var sample = DashboardState.Initial with
         {
             Now = now,
+            QuotaStyle = quotaStyle,
             Snapshot = dual
                 ? new(28, 72, 300, now.AddMinutes(174), now, new(41, 59, 10080, now.AddDays(3)))
                 : new(35, 65, 10080, now.AddDays(5), now),
@@ -28,14 +29,16 @@ internal static partial class DashboardRenderer
         using var d = new DashCanvas(graphics, For(theme), scale);
         d.G.TranslateTransform(frame.Bounds.Left / scale - r.Left, frame.Bounds.Top / scale - r.Top);
         var cover = CoverColors.For(theme, usingDefault && image != null, valley);
-        Hero(d, r, sample.Page, image, darkness, placement ?? CoverPlacement.Center, cover);
+        Hero(d, r, sample, image, darkness, placement ?? CoverPlacement.Center, cover);
         Overview(d, layout, sample, cover);
     }
 
     // The cover belongs to the summary. Keep the plot backgrounds, tabs and gutters opaque.
     private static void DrawCover(DashCanvas d, Rectangle r, GraphicsPath path,
-        DashPage page, Image image, int darkness, CoverPlacement placement, CoverColors cover)
+        DashboardState state, Image image, int darkness, CoverPlacement placement, CoverColors cover)
     {
+        var page = state.Page;
+        var water = state.QuotaStyle == QuotaStyle.WaterLevel;
         using var photo = new TextureBrush(image, WrapMode.TileFlipXY);
         var crop = CoverCrop.Source(image.Size, r.Size, ArtworkPosition(page, placement, cover));
         if (cover.IsValley && page != DashPage.Overview && placement == CoverPlacement.Center)
@@ -56,11 +59,11 @@ internal static partial class DashboardRenderer
             // Fade the daylight artwork towards white at low darkness. Leave its sunrise visible.
             using var daylight = new SolidBrush(Color.FromArgb(140 - (int)(128 * strength), Color.White));
             d.G.FillPath(daylight, path);
-            if (page == DashPage.Overview)
+            if (page == DashPage.Overview && !water)
                 d.Dot(89, r.Top + 65, 49, Color.FromArgb(135, Color.White));
             return;
         }
-        ShadeDarkCover(d, r, path, page, strength);
+        ShadeDarkCover(d, r, path, page, strength, water);
     }
 
     // In the wide report cards leave the center clear for totals. Never override a user's crop.
@@ -75,11 +78,12 @@ internal static partial class DashboardRenderer
         };
     }
 
-    private static void ShadeDarkCover(DashCanvas d, Rectangle r, GraphicsPath path, DashPage page, float strength)
+    private static void ShadeDarkCover(DashCanvas d, Rectangle r, GraphicsPath path, DashPage page, float strength, bool water)
     {
         var ink = Rgb(0x061320);
         var shade = Color.FromArgb(184 + (int)(18 * strength), ink);
-        var sky = Color.FromArgb(47 + (int)(69 * strength), ink);
+        // Without a ring, carry the text contrast across the cover instead of drawing a disk.
+        var sky = water && page == DashPage.Overview ? shade : Color.FromArgb(47 + (int)(69 * strength), ink);
         var haze = Color.FromArgb(128 + (int)(32 * strength), ink);
         var overview = page == DashPage.Overview;
         using var veil = new LinearGradientBrush(r, shade, shade, 0f)
@@ -90,7 +94,7 @@ internal static partial class DashboardRenderer
         };
         d.G.FillPath(veil, path);
         if (!overview) return;
-        d.Dot(89, r.Top + 65, 49, Color.FromArgb(168, ink));
+        if (!water) d.Dot(89, r.Top + 65, 49, Color.FromArgb(168, ink));
         if (r.Height <= 130) return;
         using var lower = new LinearGradientBrush(r, Color.Transparent, shade, 90f)
         {

@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
 using CodexQuota.Analytics;
+using CodexQuota.SystemIntegration;
 using CodexQuota.UI;
 using CodexQuota.UI.Dashboard;
 using static CodexQuota.Tests.UI.DashboardLayoutTests;
@@ -116,7 +117,8 @@ public class DashboardFormTests
     {
         Sta(() =>
         {
-            using var form = Panel();
+            // Without an active quota the only scheduled motion is the theme transition.
+            using var form = new DashboardForm();
             var timer = (System.Windows.Forms.Timer)typeof(DashboardForm).GetField("_timer",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(form)!;
             form.Open(new(0, 0, 1200, 900));
@@ -170,6 +172,7 @@ public class DashboardFormTests
         Sta(() =>
         {
             using var form = Panel();
+            form.Update(s => s with { Snapshot = Plus with { UsedPercent = 100, RemainingPercent = 0 } });
             form.Open(new(0, 0, 1200, 900));
             var timer = (System.Windows.Forms.Timer)typeof(DashboardForm).GetField("_timer",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(form)!;
@@ -190,6 +193,70 @@ public class DashboardFormTests
             form.Open(new(0, 0, 1200, 900), false);
             Assert.False(timer.Enabled);
             form.Hide();
+            Assert.False(timer.Enabled);
+        });
+    }
+
+    [Fact]
+    public void QuotaMotionReusesTheCardAndDoesNotCrossAccountsWindowsOrPages()
+    {
+        Sta(() =>
+        {
+            using var form = Panel();
+            var work = new Rectangle(0, 0, 1200, 900);
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance;
+            var timer = (System.Windows.Forms.Timer)typeof(DashboardForm).GetField("_timer", flags)!.GetValue(form)!;
+            GaugeFrame Frame() => (GaugeFrame)typeof(DashboardForm).GetField("_gaugeFrame", flags)!.GetValue(form)!;
+            bool motion = SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast;
+            form.Open(work);
+            using var bmp = new Bitmap(form.Width, form.Height);
+            void Paint() => form.DrawToBitmap(bmp, form.ClientRectangle);
+            Paint();
+            var remaining = Plus with { RemainingPercent = 36, UsedPercent = 64 };
+            form.Update(s => s with { Snapshot = remaining });
+            Assert.Equal(motion, Frame().Changing);
+            Paint();
+            var displayed = Frame().Percent;
+            form.Update(s => s with { Snapshot = remaining with { UsedPercent = 73, RemainingPercent = 27 } });
+            if (motion) Assert.InRange(Frame().Percent, 27, displayed);
+            Paint();
+            var count = form.RasterCount;
+            var limit = DateTime.UtcNow.AddSeconds(3);
+            while (Frame().Changing && DateTime.UtcNow < limit)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Paint();
+            Assert.False(Frame().Changing);
+            Assert.Equal(motion, timer.Enabled);
+            Assert.Equal(count, form.RasterCount);
+            if (motion) Assert.Equal(27, Frame().Percent);
+            form.Update(s => s with { QuotaStyle = QuotaStyle.WaterLevel });
+            Assert.False(timer.Enabled);
+            form.Update(s => s with { Snapshot = remaining });
+            Assert.Equal(motion, Frame().Changing);
+            Paint();
+            form.Update(s => s with { QuotaStyle = QuotaStyle.OriginalRing });
+            Paint();
+            Assert.False(Frame().Moving);
+            Assert.False(timer.Enabled);
+            form.Update(s => s with { QuotaStyle = QuotaStyle.AnimatedRing });
+            Assert.Equal(motion, timer.Enabled);
+            form.Update(s => s with { Snapshot = Pro });
+            Assert.False(Frame().Changing);
+            form.Update(s => s with { Snapshot = Pro with { AccountStamp = "other", RemainingPercent = 54, UsedPercent = 46 } });
+            Assert.False(Frame().Changing);
+            form.Execute(DashAction.Account);
+            Assert.False(Frame().Moving);
+            form.Hide();
+            Assert.False(timer.Enabled);
+            form.Execute(DashAction.Overview);
+            form.Open(work, false);
+            form.Update(s => s with { Snapshot = Pro });
+            form.Update(s => s with { Snapshot = Pro with { RemainingPercent = 1, UsedPercent = 99 } });
+            Assert.False(Frame().Moving);
             Assert.False(timer.Enabled);
         });
     }

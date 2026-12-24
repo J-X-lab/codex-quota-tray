@@ -13,7 +13,7 @@ internal static partial class DashboardRenderer
 
     internal static Bitmap Render(DashboardState s, DashboardLayout layout, ResolvedTheme theme,
         float scale, Image? background = null, int overlay = 0, CoverPlacement? placement = null,
-        bool usingDefault = false, bool valley = false)
+        bool usingDefault = false, bool valley = false, bool deferGauge = false)
     {
         var bitmap = new Bitmap((int)Math.Round(DashboardLayout.Width * scale),
             (int)Math.Round(layout.Height * scale), PixelFormat.Format32bppPArgb);
@@ -25,10 +25,10 @@ internal static partial class DashboardRenderer
             using var d = new DashCanvas(graphics, c, scale);
             Header(d, s);
             var cover = CoverColors.For(theme, usingDefault && background != null, valley);
-            Hero(d, layout.Hero, s.Page, background, overlay, placement ?? CoverPlacement.Center, cover);
+            Hero(d, layout.Hero, s, background, overlay, placement ?? CoverPlacement.Center, cover);
             switch (s.Page)
             {
-                case DashPage.Overview: Overview(d, layout, s, cover); break;
+                case DashPage.Overview: Overview(d, layout, s, cover, deferGauge); break;
                 case DashPage.Account: Account(d, layout, s, cover); break;
                 case DashPage.Device: Device(d, layout, s, cover); break;
             }
@@ -61,7 +61,7 @@ internal static partial class DashboardRenderer
         d.Line(d.C.Line, 16, 87, 384, 87);
     }
 
-    private static void Hero(DashCanvas d, Rectangle r, DashPage page, Image? image, int darkness,
+    private static void Hero(DashCanvas d, Rectangle r, DashboardState state, Image? image, int darkness,
         CoverPlacement placement, CoverColors cover)
     {
         using var path = DetailsCardChrome.CreateRoundedPath(r, 16);
@@ -72,7 +72,7 @@ internal static partial class DashboardRenderer
         }
         if (image != null)
         {
-            DrawCover(d, r, path, page, image, darkness, placement, cover);
+            DrawCover(d, r, path, state, image, darkness, placement, cover);
             return;
         }
         var saved = d.G.Save();

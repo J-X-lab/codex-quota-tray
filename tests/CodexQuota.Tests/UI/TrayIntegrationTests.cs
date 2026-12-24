@@ -106,6 +106,41 @@ public sealed class TrayIntegrationTests
     }
 
     [Fact]
+    public void AppearanceSwitchesOneQuotaStyleAndRemembersItAcrossLayouts()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Surface.State?.Text == "72");
+            test.Tray.ShowDetails();
+            var panel = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            var menu = test.Surface.Item("外观", "额度样式");
+            var items = menu.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
+            Assert.Equal(["动效圆环", "原版圆环", "水位数字"], items.Select(i => i.Text));
+            Assert.Equal(QuotaStyle.AnimatedRing, panel.State.QuotaStyle);
+            foreach (var style in new[] { QuotaStyle.WaterLevel, QuotaStyle.AnimatedRing, QuotaStyle.OriginalRing })
+            {
+                items[(int)style].PerformClick();
+                Assert.Same(items[(int)style], Assert.Single(items, i => i.Checked));
+                Assert.Equal(style, new AppSettingsService(test.Store).QuotaStyle);
+                Assert.Same(panel, test.Tray.ActivePanel);
+                Assert.Equal(style, panel.State.QuotaStyle);
+                Assert.Equal(72, panel.State.Snapshot?.RemainingPercent);
+                Assert.Equal("72", test.Surface.State?.Text);
+            }
+            panel.Hide();
+            test.Surface.Item("外观", "额度样式", "水位数字").PerformClick();
+            test.Tray.ShowDetails();
+            Assert.Equal(QuotaStyle.WaterLevel, panel.State.QuotaStyle);
+            test.Surface.Item("外观", "经典布局").PerformClick();
+            Assert.False(menu.Available);
+            test.Surface.Item("外观", "经典布局").PerformClick();
+            Assert.True(menu.Available);
+            Assert.Equal(QuotaStyle.WaterLevel, Assert.IsType<DashboardForm>(test.Tray.ActivePanel).State.QuotaStyle);
+        });
+    }
+
+    [Fact]
     public void PreviewTrayShowsOnlyEssentialSettingsAndClassicOnlyRangeControls()
     {
         DashboardFormTests.Sta(() =>

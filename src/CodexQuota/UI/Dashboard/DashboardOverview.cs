@@ -1,14 +1,13 @@
-using System.Drawing.Drawing2D;
-
 namespace CodexQuota.UI.Dashboard;
 
 internal static partial class DashboardRenderer
 {
-    private static void Overview(DashCanvas d, DashboardLayout layout, DashboardState s, CoverColors cover)
+    private static void Overview(DashCanvas d, DashboardLayout layout, DashboardState s, CoverColors cover,
+        bool deferGauge = false)
     {
         var q = s.Snapshot;
         var y = layout.Hero.Y;
-        Ring(d, q?.RemainingPercent, y, cover);
+        if (!deferGauge) QuotaGauge.Draw(d, y, cover, s.QuotaStyle, q?.RemainingPercent);
         if (s.HasExtras) Benefits(d, layout.Extras, s);
         if (q is null)
         {
@@ -42,23 +41,6 @@ internal static partial class DashboardRenderer
             d.Track(new(36, y + 164, 328, 5), secondary.RemainingPercent / 100d,
                 cover.BarTrack, cover.Gauge(secondary.RemainingPercent));
         }
-    }
-
-    private static void Ring(DashCanvas d, int? percent, int y, CoverColors cover)
-    {
-        var color = percent is null ? cover.Text : cover.Gauge(percent.Value);
-        var rect = new RectangleF(40, y + 16, 98, 98);
-        using var track = new Pen(cover.RingTrack, 8);
-        d.G.DrawEllipse(track, rect);
-        if (percent is > 0)
-        {
-            using var arc = new Pen(color, 8) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            if (percent == 100) d.G.DrawEllipse(arc, rect);
-            else d.G.DrawArc(arc, rect, -90, 3.6f * percent.Value);
-        }
-        var value = percent is null ? "—" : $"{percent}%";
-        d.Label(value, 44, y + 36, 90, 40, percent == 100 ? 27 : 31, cover.Primary, true, Center, true);
-        d.Label("可用", 50, y + 74, 78, 19, 12, cover.Text, false, Center);
     }
 
     private static void Benefits(DashCanvas d, Rectangle rect, DashboardState s)

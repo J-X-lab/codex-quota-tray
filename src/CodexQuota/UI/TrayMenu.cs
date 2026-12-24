@@ -16,6 +16,7 @@ public sealed partial class TrayApplicationContext
     private readonly ToolStripMenuItem _updateMenuItem = new("检查更新…");
     private readonly ToolStripMenuItem _exitMenuItem = new("退出");
     private readonly ToolStripMenuItem _windows = new("额度窗口");
+    private readonly ToolStripMenuItem _quotaStyles = new("额度样式");
     private readonly Dictionary<ToolStripMenuItem, Func<bool>> _checks = [];
 
     private void CreateMenu()
@@ -40,6 +41,11 @@ public sealed partial class TrayApplicationContext
             ("白天", AppThemeMode.Light), ("夜间", AppThemeMode.Dark) })
             Toggle(options, name, () => _settings.ThemeMode == mode, () => SetTheme(mode));
         options.Add(new ToolStripSeparator());
+        options.Add(_quotaStyles);
+        foreach (var (name, style) in new[] { ("动效圆环", QuotaStyle.AnimatedRing),
+            ("原版圆环", QuotaStyle.OriginalRing), ("水位数字", QuotaStyle.WaterLevel) })
+            Toggle(_quotaStyles.DropDownItems, name, () => _settings.QuotaStyle == style,
+                () => _settings.SetQuotaStyle(style));
         Toggle(options, "动态山景", () => _settings.DynamicCover, () =>
         {
             _settings.SetDynamicCover(!_settings.DynamicCover);
@@ -127,6 +133,7 @@ public sealed partial class TrayApplicationContext
 
     private void SyncMenu()
     {
+        _quotaStyles.Visible = !_settings.ClassicLayout;
         SyncChartOptions();
         foreach (var pair in _checks)
         {

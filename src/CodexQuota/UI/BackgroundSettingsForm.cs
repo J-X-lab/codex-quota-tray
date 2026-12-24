@@ -36,7 +36,8 @@ public sealed class BackgroundSettingsForm : Form
     }
 
     public BackgroundSettingsForm(BackgroundSettingsService service, ResolvedTheme theme = ResolvedTheme.Light,
-        bool classicLayout = false, bool dualWindow = false, bool dynamicCover = false)
+        bool classicLayout = false, bool dualWindow = false, bool dynamicCover = false,
+        QuotaStyle quotaStyle = QuotaStyle.AnimatedRing)
     {
         ArgumentNullException.ThrowIfNull(service);
         SuspendLayout();
@@ -66,6 +67,7 @@ public sealed class BackgroundSettingsForm : Form
             Classic = classicLayout,
             Valley = _valley,
             Dual = dualWindow,
+            QuotaStyle = quotaStyle,
             AccessibleName = classicLayout ? "背景预览" : "封面预览",
             AccessibleDescription = classicLayout ? "" : "拖动图片调整位置，滚轮缩放。方向键微调，按住 Shift 快速移动。",
             Size = new(width, height)

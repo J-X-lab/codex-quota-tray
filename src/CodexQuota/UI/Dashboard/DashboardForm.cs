@@ -86,6 +86,7 @@ internal sealed partial class DashboardForm : Form
         Fit();
         if (first)
         {
+            _gaugeStart = Environment.TickCount64;
             _opening = _animate;
             if (_opening)
             {
@@ -98,8 +99,13 @@ internal sealed partial class DashboardForm : Form
             _clock.Start();
             StartFlight();
             if (State.Page == DashPage.Device) LoadDevice(State.LocalRange);
-            ScheduleAnimation();
         }
+        else if (!_animate && _gaugeFrame.Moving)
+        {
+            SettleGauge();
+            Invalidate(ToClient(QuotaGauge.Bounds(LayoutMap.Hero.Y)));
+        }
+        ScheduleAnimation();
         Activate();
     }
 
@@ -121,7 +127,9 @@ internal sealed partial class DashboardForm : Form
         var nextLayout = DashboardLayout.Build(next);
         var changedAccount = State.Snapshot?.AccountStamp != next.Snapshot?.AccountStamp ||
             State.Snapshot != null && next.Snapshot == null;
-        if (changedPage || changedAccount || nextLayout.Height != LayoutMap.Height) EndTransition();
+        var changedStyle = State.QuotaStyle != next.QuotaStyle;
+        UpdateGauge(next, changedPage || changedAccount || changedStyle);
+        if (changedPage || changedAccount || changedStyle || nextLayout.Height != LayoutMap.Height) EndTransition();
         Probe = changedPage || changedAccount ? null : RemapProbe(next, nextLayout);
         if (FocusAction is { } key && !nextLayout.Has(key)) FocusAction = null;
         var blend = changedPage && !changedAccount && Visible && _animate && !_opening && _layer != null &&
@@ -274,14 +282,23 @@ internal sealed partial class DashboardForm : Form
         if (_layer == null)
         {
             _layer = DashboardRenderer.Render(State, LayoutMap, _theme, _fit.Scale, CurrentCover(), _overlay, _placement,
-                usingDefault: _wallpaper == null, valley: _valley);
+                usingDefault: _wallpaper == null, valley: _valley, deferGauge: _gaugeFrom != null);
             RasterCount++;
         }
         e.Graphics.DrawImageUnscaled(_layer, 0, 0);
         var night = DrawTransition(e.Graphics);
         using var d = new DashCanvas(e.Graphics, DashboardColors.For(_theme), _fit.Scale);
+        var gaugeBounds = ToClient(QuotaGauge.Bounds(LayoutMap.Hero.Y));
+        if (_outgoing == null && _gaugeFrame.Moving && e.ClipRectangle.IntersectsWith(gaugeBounds))
+        {
+            if (_gaugeFrame.Changing)
+                QuotaGauge.Draw(d, LayoutMap.Hero.Y, GaugeColors, State.QuotaStyle, _gaugeFrame.Percent);
+            if (State.QuotaStyle == QuotaStyle.AnimatedRing)
+                QuotaRing.Highlight(d, LayoutMap.Hero.Y, GaugeColors, _gaugeFrame);
+        }
         if (_outgoing == null && Flying)
             ValleyScene.DrawBirds(d.G, LayoutMap.Hero, _flight.Elapsed.TotalMilliseconds / ValleyScene.FlightMs);
+        if (State.Page == DashPage.Overview && gaugeBounds.Contains(e.ClipRectangle)) return;
         if (night.HasValue) DayNightSwitch.Draw(d, night.Value);
         DashboardRenderer.Overlay(d, LayoutMap, State, _hover, FocusAction, Probe,
             _animate && State.Refreshing ? Environment.TickCount64 % 960 * .375f : 0);
@@ -298,6 +315,7 @@ internal sealed partial class DashboardForm : Form
             _opening = false;
             _motion.Reset();
             _flight.Reset();
+            SettleGauge();
             EndTransition();
             ReleaseAlternateCover();
             CancelDevice();

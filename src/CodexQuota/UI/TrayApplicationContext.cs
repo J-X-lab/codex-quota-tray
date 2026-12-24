@@ -212,6 +212,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext
                 {
                     Snapshot = _snapshot,
                     Now = now,
+                    QuotaStyle = _settings.QuotaStyle,
                     Window = _settings.QuotaWindowMode,
                     ShowCloud = _settings.ShowUsageHistory,
                     ShowQuota = _settings.ShowQuotaHistory,

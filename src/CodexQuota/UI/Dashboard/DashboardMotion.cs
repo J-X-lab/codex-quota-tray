@@ -6,10 +6,65 @@ using CodexQuota.SystemIntegration;
 
 namespace CodexQuota.UI.Dashboard;
 
+internal readonly record struct GaugeFrame(float Percent, float Light = 0, float Pulse = 0,
+    int Delay = 0, bool Changing = false)
+{
+    internal bool Moving => Changing || Light > 0 || Pulse > 0;
+
+    internal static GaugeFrame At(int target, long elapsedMs, float? from = null,
+        QuotaStyle style = QuotaStyle.AnimatedRing)
+    {
+        if (style == QuotaStyle.OriginalRing) return new(target);
+        if (style == QuotaStyle.WaterLevel)
+        {
+            // The level follows real changes only. No idle wave or refresh pulse.
+            const int transition = 540;
+            if (from is not { } start || elapsedMs >= transition) return new(target);
+            var fraction = Smooth(elapsedMs / (float)transition);
+            return new(start + (target - start) * fraction, Delay: 16, Changing: true);
+        }
+        if (from is { } previous)
+        {
+            var duration = 480 + Math.Min(370, Math.Abs(target - previous) * 9);
+            if (elapsedMs < duration + 290)
+            {
+                var t = Math.Min(1, elapsedMs / duration);
+                var value = target + (previous - target) * (1 - t) * (1 - t) * (1 - t);
+                var pulse = .76f * Smooth(t / .35f) * (1 - Smooth((elapsedMs - duration) / 290));
+                return new(value, Pulse: pulse, Delay: t < 1 ? 16 : 33, Changing: true);
+            }
+            elapsedMs = 0;
+        }
+        if (target == 0) return default;
+        const int period = 4400;
+        var phase = (int)(elapsedMs % period);
+        // Below 5% the cap occupies most of the arc. Keep the point in place.
+        if (target < 5)
+            return new(target, Pulse: .5f - .5f * MathF.Cos(MathF.Tau * phase / period), Delay: 50);
+        var travel = period * (.32f + .0035f * target);
+        if (phase < travel)
+        {
+            var t = phase / travel;
+            return new(target, t * .56f + Smooth(t) * .44f, Delay: 33);
+        }
+        return new(target, Delay: period - phase);
+    }
+
+    private static float Smooth(float t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+}
+
 internal sealed partial class DashboardForm
 {
     private const int ThemeDurationMs = 520;
     private readonly System.Diagnostics.Stopwatch _flight = new();
+    private long _gaugeStart;
+    private float? _gaugeFrom;
+    private GaugeFrame _gaugeFrame;
+    private CoverColors GaugeColors => CoverColors.For(_theme, _wallpaper == null, _valley);
     private float? _themeStart;
     private bool Flying => _flight.IsRunning && _flight.ElapsedMilliseconds < ValleyScene.FlightMs;
 
@@ -27,8 +82,49 @@ internal sealed partial class DashboardForm
     private void ScheduleAnimation()
     {
         if (!Visible || IsDisposed || Disposing) return;
-        _timer.Interval = _opening || _outgoing != null ? 15 : State.Refreshing ? 33 : 50;
-        _timer.Enabled = _opening || _outgoing != null || _animate && State.Refreshing || Flying;
+        var delay = _opening || _outgoing != null ? 15 :
+            _animate && State.Refreshing ? 33 : Flying ? 50 : int.MaxValue;
+        if (_animate && _outgoing == null && State.Page == DashPage.Overview && State.Snapshot is { } quota)
+        {
+            var frame = GaugeFrame.At(quota.RemainingPercent, Environment.TickCount64 - _gaugeStart,
+                _gaugeFrom, State.QuotaStyle);
+            if (_gaugeFrame.Moving || frame.Moving) Invalidate(ToClient(QuotaGauge.Bounds(LayoutMap.Hero.Y)));
+            if (_gaugeFrom != null && !frame.Changing) SettleGauge();
+            _gaugeFrame = frame;
+            if (frame.Delay > 0) delay = Math.Min(delay, frame.Delay);
+        }
+        if (delay != int.MaxValue) _timer.Interval = delay;
+        _timer.Enabled = delay != int.MaxValue;
+    }
+
+    private void UpdateGauge(DashboardState next, bool reset)
+    {
+        if (reset || State.Snapshot?.WindowDurationMinutes != next.Snapshot?.WindowDurationMinutes)
+        {
+            SettleGauge();
+            return;
+        }
+        if (!Visible || !_animate || _outgoing != null || next.Page != DashPage.Overview ||
+            next.QuotaStyle == QuotaStyle.OriginalRing ||
+            State.Snapshot is not { } before || next.Snapshot is not { } after ||
+            before.RemainingPercent == after.RemainingPercent) return;
+        _gaugeFrom = _gaugeFrom == null ? before.RemainingPercent : _gaugeFrame.Percent;
+        _gaugeStart = Environment.TickCount64;
+    }
+
+    // A changing value leaves the cached scenery bare under the dial. Paint its final
+    // value once, including before the layer is handed off to a page or theme wipe.
+    private void SettleGauge()
+    {
+        if (_gaugeFrom != null && _layer != null)
+        {
+            using var g = Graphics.FromImage(_layer);
+            using var d = new DashCanvas(g, DashboardColors.For(_theme), _fit.Scale);
+            QuotaGauge.Draw(d, LayoutMap.Hero.Y, GaugeColors, State.QuotaStyle, State.Snapshot?.RemainingPercent);
+        }
+        _gaugeFrom = null;
+        _gaugeFrame = default;
+        _gaugeStart = Environment.TickCount64;
     }
 
     private void TickAnimation()
@@ -59,6 +155,7 @@ internal sealed partial class DashboardForm
 
     private void BeginThemeTransition()
     {
+        SettleGauge();
         // Reverse a running wipe at its current position instead of restarting at the edge.
         var start = IsChangingTheme ? 1 - ThemeProgress : 0;
         EndTransition();

@@ -23,6 +23,7 @@ public sealed class AppSettingsServiceTests
 
         Assert.Equal(TimeSpan.FromMinutes(1), service.RefreshInterval);
         Assert.Equal(AppThemeMode.FollowSystem, service.ThemeMode);
+        Assert.Equal(QuotaStyle.AnimatedRing, service.QuotaStyle);
         Assert.True(service.ShowUsageHistory);
         Assert.Equal(UsageHistoryRange.Days30, service.UsageRange);
         Assert.True(service.ShowQuotaHistory);
@@ -38,6 +39,7 @@ public sealed class AppSettingsServiceTests
 
         service.SetRefreshInterval(TimeSpan.FromSeconds(30));
         service.SetThemeMode(AppThemeMode.Dark);
+        service.SetQuotaStyle(QuotaStyle.WaterLevel);
         service.SetShowUsageHistory(false);
         service.SetUsageRange(UsageHistoryRange.Days90);
         service.SetShowQuotaHistory(false);
@@ -47,6 +49,7 @@ public sealed class AppSettingsServiceTests
 
         Assert.Equal(TimeSpan.FromSeconds(30), reloaded.RefreshInterval);
         Assert.Equal(AppThemeMode.Dark, reloaded.ThemeMode);
+        Assert.Equal(QuotaStyle.WaterLevel, reloaded.QuotaStyle);
         Assert.False(reloaded.ShowUsageHistory);
         Assert.Equal(UsageHistoryRange.Days90, reloaded.UsageRange);
         Assert.False(reloaded.ShowQuotaHistory);
@@ -72,6 +75,7 @@ public sealed class AppSettingsServiceTests
             {
                 ["RefreshInterval"] = "13",
                 ["ThemeMode"] = "Unknown",
+                ["QuotaStyle"] = "99",
                 ["ShowUsageHistory"] = "maybe",
                 ["UsageRange"] = "Days365",
                 ["QuotaRange"] = "Yesterday",
@@ -83,6 +87,7 @@ public sealed class AppSettingsServiceTests
 
         Assert.Equal(AppSettingsService.DefaultRefreshInterval, service.RefreshInterval);
         Assert.Equal(AppThemeMode.FollowSystem, service.ThemeMode);
+        Assert.Equal(QuotaStyle.AnimatedRing, service.QuotaStyle);
         Assert.True(service.ShowUsageHistory);
         Assert.Equal(UsageHistoryRange.Days30, service.UsageRange);
         Assert.Equal(QuotaHistoryRange.Hours24, service.QuotaRange);

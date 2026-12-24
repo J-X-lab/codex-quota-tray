@@ -48,9 +48,9 @@ internal sealed record CoverColors(bool Daylight, Color Primary, Color Text, Col
     Color Danger, Color Divider, Color RingTrack, Color BarTrack)
 {
     private static readonly CoverColors Dusk = new(false, Color.White, Rgb(0xBCCFD6), Rgb(0x62E9BE),
-        Rgb(0xFFD078), Rgb(0xFF8E8E), Rgb(0x38515B), Rgb(0x31535A), Rgb(0x37515A));
+        Rgb(0xFFD078), Rgb(0xFF8E8E), Rgb(0x38515B), Color.FromArgb(77, 211, 237, 250), Rgb(0x37515A));
     private static readonly CoverColors Dawn = new(true, Rgb(0x102F42), Rgb(0x244657), Rgb(0x00614F),
-        Rgb(0x783B08), Rgb(0xA32832), Rgb(0x91B9BF), Rgb(0xBCD9DF), Rgb(0xC8E1E6));
+        Rgb(0x783B08), Rgb(0xA32832), Rgb(0x91B9BF), Color.FromArgb(70, 28, 81, 96), Rgb(0xC8E1E6));
 
     internal bool IsValley { get; private init; }
     private static readonly CoverColors Valley = Dusk with
