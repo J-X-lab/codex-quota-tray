@@ -45,8 +45,8 @@ public class ValleySceneTests
         var state = Example(page, dual ? Plus : Pro) with { Now = Sunset };
         var map = DashboardLayout.Build(state);
         using var art = ValleyScene.Render(state.Now, dual);
-        using var light = DashboardRenderer.Render(state, map, ResolvedTheme.Light, 1, art, 60, usingDefault: true, valley: true);
-        using var dark = DashboardRenderer.Render(state, map, ResolvedTheme.Dark, 1, art, 60, usingDefault: true, valley: true);
+        using var light = DashboardRenderer.Render(state, map, ResolvedTheme.Light, 1, art, 60, usingDefault: true, scene: CoverScene.Valley);
+        using var dark = DashboardRenderer.Render(state, map, ResolvedTheme.Dark, 1, art, 60, usingDefault: true, scene: CoverScene.Valley);
         Save(light, $"Valley-{page}-{dual}-Light");
         Save(dark, $"Valley-{page}-{dual}-Dark");
         Assert.NotEqual(light.GetPixel(5, 3), dark.GetPixel(5, 3));
@@ -60,24 +60,110 @@ public class ValleySceneTests
     }
 
     [Fact]
-    public void ReadoutGradientProtectsTheSkyAndSunsetWithoutSeparateTextShadows()
+    public void ReadoutFadesOutFromEachLineAndLimitsOverlappingShadows()
     {
-        using var overlay = new Bitmap(368, 186);
-        using var path = DetailsCardChrome.CreateRoundedPath(new(0, 0, 368, 186), 16);
+        var r = new Rectangle(16, 101, 368, 186);
+        using var overlay = new Bitmap(400, 300);
         using (var g = Graphics.FromImage(overlay))
-            ValleyScene.Shade(g, new(0, 0, 368, 186), path, BackgroundSettingsService.DefaultOverlayPercent / 100f);
-        int ShadeAt(int x, int y) => overlay.GetPixel(x, y).A;
+            ValleyScene.Shade(g, r, BackgroundSettingsService.DefaultOverlayPercent / 100f,
+                [new(161, 126, 42, 14), new(160, 152.5f, 132, 23), new(161, 190.5f, 130, 13)]);
+        int ShadeAt(int x, int y) => overlay.GetPixel(r.X + x, r.Y + y).A;
 
         Assert.Equal(0, ShadeAt(220, 10));
         Assert.Equal(0, ShadeAt(335, 58));
-        Assert.InRange(ShadeAt(73, 65), 65, 83);
-        Assert.InRange(ShadeAt(190, 65), 98, 103);
-        Assert.InRange(ShadeAt(190, 119), 55, 75);
+        Assert.InRange(ShadeAt(73, 65), 98, 105);
+        Assert.InRange(ShadeAt(210, 63), 110, 120);
+        Assert.True(ShadeAt(166, 32) > ShadeAt(208, 32));
+        Assert.True(ShadeAt(210, 63) > ShadeAt(210, 46));
+        Assert.True(ShadeAt(210, 63) > ShadeAt(265, 63));
+        Assert.True(ShadeAt(210, 96) > ShadeAt(210, 119));
         Assert.InRange(ShadeAt(335, 155), 95, 99);
-        for (var y = 46; y <= 93; y++)
-            Assert.Equal(ShadeAt(190, 65), ShadeAt(190, y));
-        for (var x = 1; x <= 335; x++)
-            Assert.InRange(Math.Abs(ShadeAt(x, 65) - ShadeAt(x - 1, 65)), 0, 3);
+        Assert.Equal(0, ShadeAt(0, r.Height - 1));
+        Assert.Equal(0, ShadeAt(r.Width - 1, r.Height - 1));
+        for (var y = 0; y < 130; y++)
+        for (var x = 1; x < r.Width; x++)
+        {
+            Assert.InRange(ShadeAt(x, y), 0, 120);
+            Assert.InRange(Math.Abs(ShadeAt(x, y) - ShadeAt(x - 1, y)), 0, 5);
+        }
+    }
+
+    [Theory]
+    [InlineData(.85f)]
+    [InlineData(1f)]
+    [InlineData(1.5f)]
+    [InlineData(2f)]
+    public void ShorterCountdownAndMissingResetReleaseTheSpaceBehindTheOldLabels(float scale)
+    {
+        var state = State(Pro);
+        var map = DashboardLayout.Build(state);
+        var r = map.Hero;
+        using var art = new Bitmap(736, 260);
+        Bitmap Front(DateTimeOffset? reset) => DashboardRenderer.Render(
+            state with { Snapshot = Pro with { ResetsAt = reset } }, map, ResolvedTheme.Dark, scale,
+            art, 78, usingDefault: true, scene: CoverScene.PaperTide, deferCover: true);
+        int Alpha(Bitmap layer, int x, int y) =>
+            layer.GetPixel((int)((r.X + x) * scale), (int)((r.Y + y) * scale)).A;
+        using var longer = Front(Now.AddDays(3).AddHours(19));
+        using var shorter = Front(Now.AddDays(3));
+        using var pending = Front(null);
+
+        // Sample the air just above the digits and below the clock, never the glyphs themselves.
+        Assert.True(Alpha(longer, 255, 49) > 65);
+        Assert.Equal(0, Alpha(shorter, 255, 49));
+        Assert.True(Alpha(shorter, 166, 49) > 65);
+        Assert.True(Alpha(shorter, 210, 107) > 65);
+        Assert.Equal(0, Alpha(pending, 210, 107));
+    }
+
+    [Fact]
+    public void TurningOffReadoutShadowsLeavesTheSeaTransparentAndKeepsTheCoverDarkness()
+    {
+        var state = State(Pro) with { ShowTextShadow = false };
+        var map = DashboardLayout.Build(state);
+        var r = map.Hero;
+        using var sea = PaperTideScene.Still(Now, false);
+        Bitmap Front(int darkness) => DashboardRenderer.Render(state, map, ResolvedTheme.Dark, 1, sea,
+            darkness, usingDefault: true, scene: CoverScene.PaperTide, deferGauge: true, deferCover: true);
+        using var clear = Front(78);
+        using var dim = Front(100);
+        foreach (var (x, y) in new[] { (73, 65), (165, 44), (210, 83), (335, 58) })
+        {
+            Assert.Equal(0, clear.GetPixel(r.X + x, r.Y + y).A);
+            Assert.InRange(dim.GetPixel(r.X + x, r.Y + y).A, 91, 93);
+        }
+    }
+
+    [Theory]
+    [InlineData(CoverScene.Valley, false)]
+    [InlineData(CoverScene.PaperTide, true)]
+    public void ShadowSwitchAffectsBothThePreviewAndThePanelButNotTheSecondaryStrip(CoverScene scene, bool dual)
+    {
+        var state = State(dual ? Plus : Pro with { UsedPercent = 35, RemainingPercent = 65 });
+        var map = DashboardLayout.Build(state);
+        var r = map.Hero;
+        using var white = new Bitmap(736, 2 * r.Height);
+        using (var g = Graphics.FromImage(white)) g.Clear(Color.White);
+        Bitmap Panel(bool shadow) => DashboardRenderer.Render(state with { ShowTextShadow = shadow }, map,
+            ResolvedTheme.Light, 1, white, 78, usingDefault: true, scene: scene);
+        using var on = Panel(true);
+        using var off = Panel(false);
+        using var preview = new Bitmap(off.Width, off.Height, off.PixelFormat);
+        using (var g = Graphics.FromImage(preview))
+            DashboardRenderer.DrawCoverPreview(g, r, ResolvedTheme.Light, white, 78, dual,
+                usingDefault: true, scene: scene, showTextShadow: false);
+        foreach (var (x, y) in new[] { (73, 32), (166, 44), (210, 83) })
+        {
+            Assert.True(on.GetPixel(r.X + x, r.Y + y).R < 215);
+            Assert.Equal(255, off.GetPixel(r.X + x, r.Y + y).R);
+            Assert.Equal(off.GetPixel(r.X + x, r.Y + y), preview.GetPixel(r.X + x, r.Y + y));
+        }
+        if (dual)
+        {
+            var floor = off.GetPixel(r.X + 334, r.Y + 176);
+            Assert.True(floor.R < 180);
+            Assert.Equal(on.GetPixel(r.X + 334, r.Y + 176), floor);
+        }
     }
 
     [Fact]
@@ -87,7 +173,7 @@ public class ValleySceneTests
         {
             using var form = new DashboardForm();
             form.Update(_ => Example(DashPage.Overview, Pro) with { Now = Sunset });
-            form.ApplyBackground(null, 78, CoverPlacement.Center, dynamicCover: true);
+            form.ApplyBackground(null, 78, CoverPlacement.Center, scene: CoverScene.Valley);
             form.Open(new(0, 0, 1200, 900));
             using var frame = new Bitmap(form.Width, form.Height);
             form.DrawToBitmap(frame, form.ClientRectangle);

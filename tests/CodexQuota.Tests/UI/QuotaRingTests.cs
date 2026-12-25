@@ -109,7 +109,7 @@ public class QuotaRingTests
         using var b = new Bitmap((int)(175 * scale), (int)(130 * scale));
         using (var g = Graphics.FromImage(b))
         using (var d = new DashCanvas(g, DashboardColors.DarkTheme, scale))
-            QuotaGauge.Draw(d, 0, CoverColors.For(ResolvedTheme.Dark, true, true), QuotaStyle.WaterLevel, value);
+            QuotaGauge.Draw(d, 0, CoverColors.For(ResolvedTheme.Dark, true, CoverScene.Valley), QuotaStyle.WaterLevel, value);
         var colored = 0;
         var dry = 0;
         for (int y = 0; y < b.Height; y++)
@@ -222,13 +222,13 @@ public class QuotaRingTests
         var r = map.Hero;
         using var cover = ValleyScene.Render(now);
         using var still = DashboardRenderer.Render(s, map, ResolvedTheme.Dark, scale, cover, 45,
-            usingDefault: true, valley: true);
+            usingDefault: true, scene: CoverScene.Valley);
         using var lit = (Bitmap)still.Clone();
         using (var g = Graphics.FromImage(lit))
         using (var d = new DashCanvas(g, DashboardColors.DarkTheme, scale))
         {
             var frame = GaugeFrame.At(percent, percent < 5 ? 2200 : 900);
-            QuotaRing.Highlight(d, r.Y, CoverColors.For(ResolvedTheme.Dark, true, true), frame);
+            QuotaRing.Highlight(d, r.Y, CoverColors.For(ResolvedTheme.Dark, true, CoverScene.Valley), frame);
         }
         using var sample = lit.Clone(Rectangle.Round(new RectangleF(r.X * scale, r.Y * scale,
             r.Width * scale, r.Height * scale)), lit.PixelFormat);

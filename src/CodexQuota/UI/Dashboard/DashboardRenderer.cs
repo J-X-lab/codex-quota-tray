@@ -13,7 +13,7 @@ internal static partial class DashboardRenderer
 
     internal static Bitmap Render(DashboardState s, DashboardLayout layout, ResolvedTheme theme,
         float scale, Image? background = null, int overlay = 0, CoverPlacement? placement = null,
-        bool usingDefault = false, bool valley = false, bool deferGauge = false)
+        bool usingDefault = false, CoverScene scene = CoverScene.Default, bool deferGauge = false, bool deferCover = false)
     {
         var bitmap = new Bitmap((int)Math.Round(DashboardLayout.Width * scale),
             (int)Math.Round(layout.Height * scale), PixelFormat.Format32bppPArgb);
@@ -24,11 +24,11 @@ internal static partial class DashboardRenderer
             graphics.Clear(c.Canvas);
             using var d = new DashCanvas(graphics, c, scale);
             Header(d, s);
-            var cover = CoverColors.For(theme, usingDefault && background != null, valley);
-            Hero(d, layout.Hero, s, background, overlay, placement ?? CoverPlacement.Center, cover);
+            var cover = CoverColors.For(theme, usingDefault && background != null, scene);
+            Hero(d, layout.Hero, s, background, overlay, placement ?? CoverPlacement.Center, cover, deferCover);
             switch (s.Page)
             {
-                case DashPage.Overview: Overview(d, layout, s, cover, deferGauge); break;
+                case DashPage.Overview: Overview(d, layout, s, cover, overlay, deferGauge); break;
                 case DashPage.Account: Account(d, layout, s, cover); break;
                 case DashPage.Device: Device(d, layout, s, cover); break;
             }
@@ -62,9 +62,18 @@ internal static partial class DashboardRenderer
     }
 
     private static void Hero(DashCanvas d, Rectangle r, DashboardState state, Image? image, int darkness,
-        CoverPlacement placement, CoverColors cover)
+        CoverPlacement placement, CoverColors cover, bool deferCover = false)
     {
         using var path = DetailsCardChrome.CreateRoundedPath(r, 16);
+        if (deferCover)
+        {
+            // The moving paper sits behind this transparent opening. The dial, labels and charts stay cached.
+            var mode = d.G.CompositingMode;
+            d.G.CompositingMode = CompositingMode.SourceCopy;
+            d.G.FillPath(Brushes.Transparent, path);
+            d.G.CompositingMode = mode;
+            return;
+        }
         if (!cover.Daylight)
         {
             using var fill = new LinearGradientBrush(r, Rgb(0x112D33), Rgb(0x142332), 25f);

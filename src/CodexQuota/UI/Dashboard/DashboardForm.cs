@@ -19,7 +19,10 @@ internal sealed partial class DashboardForm : Form
     private Bitmap? _defaultCover;
     private Bitmap? _alternateCover;
     private bool _loadingAlternateCover;
-    private bool _valley;
+    private CoverScene _scene;
+    private PaperTideScene? _tide;
+    private long _tideStart;
+    private bool SeaOverview => _scene == CoverScene.PaperTide && State.Page == DashPage.Overview;
     private long _valleyMinute;
     private bool _valleyDual;
     private int _overlay;
@@ -90,6 +93,7 @@ internal sealed partial class DashboardForm : Form
         if (first)
         {
             _gaugeStart = Environment.TickCount64;
+            _tideStart = _gaugeStart;
             _opening = _animate;
             if (_opening)
             {
@@ -146,6 +150,7 @@ internal sealed partial class DashboardForm : Form
         }
         State = next;
         LayoutMap = nextLayout;
+        if (changedPage && SeaOverview) _tideStart = Environment.TickCount64;
         if (newMinute && !Flying) StartFlight();
         UpdateDescription();
         Dirty();
@@ -158,7 +163,7 @@ internal sealed partial class DashboardForm : Form
         if (_theme == theme) return;
         BeginThemeTransition();
         _theme = theme;
-        if (!_valley) (_defaultCover, _alternateCover) = (_alternateCover, _defaultCover);
+        if (_scene == CoverScene.Default) (_defaultCover, _alternateCover) = (_alternateCover, _defaultCover);
         if (!Visible) ReleaseAlternateCover();
         Dirty();
         ScheduleAnimation();
@@ -167,13 +172,13 @@ internal sealed partial class DashboardForm : Form
     // Start decoding only when the user approaches the switch. Never wait for a worker on the UI thread.
     private async void WarmAlternateCover()
     {
-        if (!Visible || _valley || _wallpaper != null || _alternateCover != null || _loadingAlternateCover) return;
+        if (!Visible || _scene != CoverScene.Default || _wallpaper != null || _alternateCover != null || _loadingAlternateCover) return;
         var current = _theme;
         _loadingAlternateCover = true;
         try
         {
             var cover = await Task.Run(() => BackgroundSettingsService.LoadDefaultCover(current == ResolvedTheme.Dark));
-            if (IsDisposed || Disposing || !Visible || _valley || _wallpaper != null || _theme != current || _alternateCover != null)
+            if (IsDisposed || Disposing || !Visible || _scene != CoverScene.Default || _wallpaper != null || _theme != current || _alternateCover != null)
                 cover.Dispose();
             else
                 _alternateCover = cover;
@@ -192,13 +197,15 @@ internal sealed partial class DashboardForm : Form
         _alternateCover = null;
     }
 
-    internal void ApplyBackground(Image? wallpaper, int overlay, CoverPlacement placement, bool dynamicCover = false)
+    internal void ApplyBackground(Image? wallpaper, int overlay, CoverPlacement placement, CoverScene scene = CoverScene.Default)
     {
         var next = wallpaper == null ? null : new Bitmap(wallpaper);
         EndTransition();
         _wallpaper?.Dispose();
         _wallpaper = next;
-        _valley = dynamicCover && next == null;
+        _scene = next == null ? scene : CoverScene.Default;
+        ReleaseTide();
+        _tideStart = Environment.TickCount64;
         _defaultCover?.Dispose();
         _defaultCover = null;
         ReleaseAlternateCover();
@@ -212,9 +219,19 @@ internal sealed partial class DashboardForm : Form
     private Image CurrentCover()
     {
         if (_wallpaper != null) return _wallpaper;
-        if (!_valley) return _defaultCover ??= BackgroundSettingsService.LoadDefaultCover(_theme == ResolvedTheme.Light);
+        if (_scene == CoverScene.Default) return _defaultCover ??= BackgroundSettingsService.LoadDefaultCover(_theme == ResolvedTheme.Light);
         var minute = State.Now.ToUnixTimeSeconds() / 60;
         var dual = State.Page == DashPage.Overview && State.Snapshot?.SecondaryWindow != null;
+        if (_scene == CoverScene.PaperTide)
+        {
+            if (_tide == null || _tide.Minute != minute || _tide.Dual != dual)
+            {
+                ReleaseTide();
+                _tide = new PaperTideScene(State.Now, dual);
+            }
+            if (!SeaOverview || !_animate) _tide.Draw(0);
+            return _tide.Frame;
+        }
         if (_defaultCover == null || _valleyMinute != minute || _valleyDual != dual)
         {
             var frame = ValleyScene.Render(State.Now, dual);
@@ -224,6 +241,22 @@ internal sealed partial class DashboardForm : Form
             _valleyDual = dual;
         }
         return _defaultCover;
+    }
+
+    private void ReleaseTide()
+    {
+        _tide?.Dispose();
+        _tide = null;
+    }
+
+    private void PaintTide(Graphics graphics)
+    {
+        if (_tide == null) return;
+        var r = LayoutMap.Hero;
+        var s = _fit.Scale;
+        var crop = CoverCrop.Source(_tide.Frame.Size, r.Size, _placement);
+        var target = new RectangleF(r.X * s, r.Y * s, r.Width * s, r.Height * s);
+        graphics.DrawImage(_tide.Frame, target, crop, GraphicsUnit.Pixel);
     }
 
     internal void DismissIfUnpinned()
@@ -290,6 +323,17 @@ internal sealed partial class DashboardForm : Form
 
     private void CaptureOutgoing()
     {
+        if (_layer != null && SeaOverview)
+        {
+            var frozen = new Bitmap(_layer.Width, _layer.Height, _layer.PixelFormat);
+            using (var g = Graphics.FromImage(frozen))
+            {
+                PaintTide(g);
+                g.DrawImageUnscaled(_layer, 0, 0);
+            }
+            _layer.Dispose();
+            _layer = frozen;
+        }
         // Freeze the moving surface into the old page before it fades or wipes away.
         if (_layer != null && LiveWater)
         {
@@ -307,8 +351,15 @@ internal sealed partial class DashboardForm : Form
         if (_layer == null)
         {
             _layer = DashboardRenderer.Render(State, LayoutMap, _theme, _fit.Scale, CurrentCover(), _overlay, _placement,
-                usingDefault: _wallpaper == null, valley: _valley, deferGauge: _gaugeFrom != null || LiveWater);
+                usingDefault: _wallpaper == null, scene: _scene, deferGauge: _gaugeFrom != null || LiveWater,
+                deferCover: SeaOverview);
             RasterCount++;
+        }
+        if (SeaOverview && e.ClipRectangle.IntersectsWith(ToClient(LayoutMap.Hero)))
+        {
+            if (_animate && _outgoing == null)
+                _tide?.Draw(Environment.TickCount64 - _tideStart);
+            PaintTide(e.Graphics);
         }
         e.Graphics.DrawImageUnscaled(_layer, 0, 0);
         var gaugeBounds = ToClient(QuotaGauge.Bounds(LayoutMap.Hero.Y));
@@ -346,6 +397,11 @@ internal sealed partial class DashboardForm : Form
             SettleGauge();
             EndTransition();
             ReleaseAlternateCover();
+            if (_tide != null)
+            {
+                ReleaseTide();
+                Dirty();
+            }
             CancelDevice();
             SetProbe(null);
             FocusAction = null;
@@ -377,6 +433,7 @@ internal sealed partial class DashboardForm : Form
             _outgoing?.Dispose();
             _wallpaper?.Dispose();
             _defaultCover?.Dispose();
+            ReleaseTide();
             ReleaseAlternateCover();
             _clock.Dispose();
             _timer.Dispose();

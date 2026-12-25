@@ -23,6 +23,7 @@ internal sealed record DashboardState
     internal DateTimeOffset Now { get; init; } = DateTimeOffset.Now;
     internal QuotaSnapshot? Snapshot { get; init; }
     internal QuotaStyle QuotaStyle { get; init; } = QuotaStyle.AnimatedRing;
+    internal bool ShowTextShadow { get; init; } = true;
     internal bool ShowQuota { get; init; } = true;
     internal bool ShowCloud { get; init; } = true;
     internal DashPage Page { get; init; }

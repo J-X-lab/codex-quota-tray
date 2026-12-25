@@ -70,14 +70,14 @@ internal sealed partial class DashboardForm
     private long _gaugeStart;
     private float? _gaugeFrom;
     private GaugeFrame _gaugeFrame;
-    private CoverColors GaugeColors => CoverColors.For(_theme, _wallpaper == null, _valley);
+    private CoverColors GaugeColors => CoverColors.For(_theme, _wallpaper == null, _scene);
     private float? _themeStart;
     private bool Flying => _flight.IsRunning && _flight.ElapsedMilliseconds < ValleyScene.FlightMs;
 
     private void StartFlight()
     {
         _flight.Reset();
-        if (Visible && _valley && _animate && _placement == CoverPlacement.Center &&
+        if (Visible && _scene == CoverScene.Valley && _animate && _placement == CoverPlacement.Center &&
             ValleyScene.Hour(State.Now) is >= 5.5 and <= 18.75)
             _flight.Start();
     }
@@ -90,6 +90,7 @@ internal sealed partial class DashboardForm
         if (!Visible || IsDisposed || Disposing) return;
         var delay = _opening || _outgoing != null ? 15 :
             _animate && State.Refreshing ? 33 : Flying ? 50 : int.MaxValue;
+        if (_animate && SeaOverview) delay = Math.Min(delay, PaperTideScene.FrameMs);
         if (_animate && _outgoing == null && State.Page == DashPage.Overview && State.Snapshot is { } quota)
         {
             var frame = GaugeFrame.At(quota.RemainingPercent, Environment.TickCount64,
@@ -155,6 +156,8 @@ internal sealed partial class DashboardForm
             Invalidate();
         }
         if (State.Refreshing) Invalidate(ToClient(LayoutMap.Footer));
+        if (_animate && SeaOverview && _outgoing == null)
+            Invalidate(ToClient(LayoutMap.Hero));
         if (_flight.IsRunning)
         {
             var band = LayoutMap.Hero;

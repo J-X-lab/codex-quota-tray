@@ -7,10 +7,11 @@ using CodexQuota.UI.Dashboard;
 
 namespace CodexQuota.UI;
 
-public sealed class BackgroundSettingsForm : Form
+public sealed partial class BackgroundSettingsForm : Form
 {
     private readonly BackgroundSettingsService _service;
-    private readonly bool _valley;
+    private readonly AppSettingsService? _settings;
+    private CoverScene _scene;
 
     private readonly BackgroundPreviewPanel _previewPanel;
 
@@ -23,7 +24,10 @@ public sealed class BackgroundSettingsForm : Form
     private readonly Button _clearButton;
     private string _overlayLabel;
 
-    private Image? _previewImage;
+    private Image? _builtIn;
+    private Image? _custom;
+    private string _customName = "自选图片";
+    private Image? PreviewImage => _builtIn ?? _custom;
     private BackgroundChange _change;
 
     private static string OverlayLabel(bool classic, ResolvedTheme theme) =>
@@ -31,53 +35,60 @@ public sealed class BackgroundSettingsForm : Form
 
     private string DefaultLabel(ResolvedTheme theme, bool unavailable = false)
     {
-        var name = _valley ? "暮光山谷" : theme == ResolvedTheme.Light ? "晨光山景" : "落日山景";
+        var name = _scene switch
+        {
+            CoverScene.PaperTide => "鲸与灯塔",
+            CoverScene.Valley => "暮光山谷",
+            _ => theme == ResolvedTheme.Light ? "晨光山景" : "落日山景"
+        };
         return unavailable ? $"原图不可用，显示{name}" : $"默认背景：{name}";
     }
 
     public BackgroundSettingsForm(BackgroundSettingsService service, ResolvedTheme theme = ResolvedTheme.Light,
-        bool classicLayout = false, bool dualWindow = false, bool dynamicCover = false,
-        QuotaStyle quotaStyle = QuotaStyle.AnimatedRing)
+        bool classicLayout = false, bool dualWindow = false, CoverScene scene = CoverScene.Default,
+        QuotaStyle quotaStyle = QuotaStyle.AnimatedRing, AppSettingsService? settings = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         SuspendLayout();
         _service = service;
-        _valley = !classicLayout && dynamicCover;
+        _settings = settings;
+        _scene = classicLayout ? CoverScene.Default : settings?.Scene ?? scene;
         _overlayLabel = OverlayLabel(classicLayout, theme);
         var initialValue = classicLayout ? service.OverlayPercent : service.CoverDarkness;
         var card = DashboardLayout.OverviewSize(dualWindow);
         var width = classicLayout ? 352 : card.Width;
         var height = classicLayout ? 150 : card.Height + 12;
-        var row = height + 56;
+        var sourceHeight = classicLayout ? 0 : 42;
+        var row = height + 56 + sourceHeight;
         var actionsY = row + (classicLayout ? 114 : 153);
-        _previewImage = service.LoadImage();
-        var usingDefault = !classicLayout && _previewImage == null;
-        if (usingDefault) _previewImage = DefaultImage(theme, dualWindow);
+        _custom = service.LoadImage();
+        var usingDefault = !classicLayout && (_custom == null || settings?.UseCustomCover == false);
+        if (usingDefault) _builtIn = DefaultImage(theme, dualWindow);
         ConfigureWindow(classicLayout, new(width + 36, actionsY + 46));
-        var status = usingDefault ? DefaultLabel(theme, service.HasImage) :
-            _previewImage != null ? "当前背景：自选图片" :
-            service.HasImage ? "原图不可用，可更换或清除" : "当前背景：未设置";
-        _imageStatusLabel = CreateLabel(status,
-            new(18, 12), new(classicLayout ? width : 193, 22));
+        _imageStatusLabel = CreateLabel("", new(18, 12 + sourceHeight), new(classicLayout ? width : 193, 22));
         _previewPanel = new BackgroundPreviewPanel
         {
-            Location = new(18, 42),
+            Location = new(18, 42 + sourceHeight),
             OverlayPercent = initialValue,
             Theme = theme,
             Classic = classicLayout,
-            Valley = _valley,
+            Scene = _scene,
             Dual = dualWindow,
-            QuotaStyle = quotaStyle,
+            QuotaStyle = settings?.QuotaStyle ?? quotaStyle,
+            ShowTextShadow = settings?.ShowTextShadow ?? true,
             AccessibleName = classicLayout ? "背景预览" : "封面预览",
             AccessibleDescription = classicLayout ? "" : "拖动图片调整位置，滚轮缩放。方向键微调，按住 Shift 快速移动。",
             Size = new(width, height)
         };
-        _previewPanel.SetImage(_previewImage, service.Placement, usingDefault);
+        _previewPanel.SetImage(PreviewImage, service.Placement, usingDefault);
         var select = CreateButton("选择图片…", new(18, row), new(104, 30), SelectImage);
         _clearButton = CreateButton(classicLayout ? "清除图片" : "恢复默认", new(132, row), new(88, 30), ClearImage);
-        _clearButton.Enabled = service.HasImage;
         Controls.AddRange([_imageStatusLabel, _previewPanel, select, _clearButton]);
-        if (!classicLayout) ConfigurePosition(row);
+        if (!classicLayout)
+        {
+            ConfigureSources(actionsY);
+            ConfigurePosition(row);
+        }
         var y = row + (classicLayout ? 42 : 93);
         _overlayValueLabel = CreateLabel($"{_overlayLabel} {initialValue}%", new(18, y), new(110, 24));
         _overlayTrackBar = CreateSlider(_overlayLabel, 0, 100, initialValue,
@@ -85,28 +96,28 @@ public sealed class BackgroundSettingsForm : Form
         _overlayTrackBar.ValueChanged += (_, _) => UpdateOverlayPreview();
         Controls.AddRange([_overlayValueLabel, _overlayTrackBar]);
         ConfigureActions(actionsY);
-        ThemeStyler.ApplyDialog(this, theme);
+        ApplyColors(theme);
+        SyncSource();
         ResumeLayout(true);
     }
 
-    private Bitmap DefaultImage(ResolvedTheme theme, bool dual) => _valley
-        ? ValleyScene.Render(DateTimeOffset.Now, dual)
-        : BackgroundSettingsService.LoadDefaultCover(theme == ResolvedTheme.Light);
+    private Bitmap DefaultImage(ResolvedTheme theme, bool dual) => _scene switch
+    {
+        CoverScene.PaperTide => PaperTideScene.Still(DateTimeOffset.Now, dual),
+        CoverScene.Valley => ValleyScene.Render(DateTimeOffset.Now, dual),
+        _ => BackgroundSettingsService.LoadDefaultCover(theme == ResolvedTheme.Light)
+    };
 
     internal void ApplyTheme(ResolvedTheme theme)
     {
         if (IsDisposed || Disposing || theme == _previewPanel.Theme) return;
         _previewPanel.Theme = theme;
-        if (_previewPanel.UsingDefault && !_valley)
-        {
-            var next = DefaultImage(theme, _previewPanel.Dual);
-            ReplacePreviewImage(next, _change, _previewPanel.Placement);
-            _imageStatusLabel.Text = DefaultLabel(theme, _change == BackgroundChange.Keep && _service.HasImage);
-        }
+        if (_previewPanel.UsingDefault && _scene == CoverScene.Default)
+            ShowSource(_scene, _previewPanel.Placement);
         _overlayLabel = OverlayLabel(_previewPanel.Classic, theme);
         _overlayTrackBar.AccessibleName = _overlayLabel;
         UpdateOverlayPreview();
-        ThemeStyler.ApplyDialog(this, theme);
+        ApplyColors(theme);
     }
 
     private void ConfigureWindow(bool classic, Size clientSize)
@@ -126,27 +137,26 @@ public sealed class BackgroundSettingsForm : Form
 
     private void ConfigurePosition(int y)
     {
-        var hint = CreateLabel("拖动图片定位  ·  滚轮缩放", new(213, 12), new(173, 22));
+        var hint = CreateLabel("", new(213, _imageStatusLabel.Top), new(173, 22));
         hint.TextAlign = ContentAlignment.MiddleRight;
         var reset = CreateButton("恢复居中", new(294, y), new(92, 30), (_, _) => _previewPanel.ResetPosition());
         reset.AccessibleDescription = "将图片恢复到居中位置并重置为 100% 缩放";
         var value = CreateLabel("", new(18, y + 47), new(110, 24));
         var scale = CreateSlider("封面缩放", CoverPlacement.MinZoom, CoverPlacement.MaxZoom,
             _previewPanel.Placement.Zoom, new(126, y + 45), 260);
-        var tip = CreateLabel("", new(18, y + 155), new(176, 24));
 
         void Sync()
         {
             var position = _previewPanel.Placement;
-            scale.Enabled = _previewImage != null;
-            reset.Enabled = _previewImage != null && position != CoverPlacement.Center;
+            scale.Enabled = PreviewImage != null;
+            reset.Enabled = PreviewImage != null && position != CoverPlacement.Center;
             scale.Value = position.Zoom;
             value.Text = $"封面缩放 {position.Zoom}%";
-            tip.Text = !scale.Enabled ? "" : position.Zoom == 100 ? "放大后可自由移动" : "方向键可微调位置";
+            hint.Text = position.Zoom == 100 ? "滚轮缩放  ·  拖动定位" : "拖动定位  ·  方向键微调";
         }
         _previewPanel.PlacementChanged += Sync;
         scale.ValueChanged += (_, _) => _previewPanel.SetZoom(scale.Value);
-        Controls.AddRange([hint, reset, value, scale, tip]);
+        Controls.AddRange([hint, reset, value, scale]);
         Sync();
     }
 
@@ -154,7 +164,7 @@ public sealed class BackgroundSettingsForm : Form
         new()
         {
             AutoSize = false,
-            Enabled = _previewImage != null,
+            Enabled = PreviewImage != null,
             AccessibleName = label,
             LargeChange = 10,
             SmallChange = 1,
@@ -181,8 +191,10 @@ public sealed class BackgroundSettingsForm : Form
     {
         if (disposing)
         {
-            _previewImage?.Dispose();
-            _previewImage = null;
+            _builtIn?.Dispose();
+            _builtIn = null;
+            _custom?.Dispose();
+            _custom = null;
         }
         base.Dispose(disposing);
     }
@@ -203,7 +215,7 @@ public sealed class BackgroundSettingsForm : Form
 
     private static Button CreateButton(string text, Point location, Size size, EventHandler onClick)
     {
-        Button button = new Button();
+        var button = new EditorButton();
         button.Location = location;
         button.Size = size;
         button.Text = text;
@@ -227,8 +239,7 @@ public sealed class BackgroundSettingsForm : Form
         }
         try
         {
-            ReplacePreviewImage(BackgroundSettingsService.PrepareImage(openFileDialog.FileName), BackgroundChange.Replace);
-            _imageStatusLabel.Text = "当前背景：" + Path.GetFileName(openFileDialog.FileName);
+            PreviewFile(openFileDialog.FileName);
         }
         catch
         {
@@ -239,10 +250,12 @@ public sealed class BackgroundSettingsForm : Form
     private void ClearImage(object? sender, EventArgs eventArgs)
     {
         var classic = _previewPanel.Classic;
-        var picture = classic ? null : DefaultImage(_previewPanel.Theme, _previewPanel.Dual);
-        ReplacePreviewImage(picture, BackgroundChange.RestoreDefault);
+        var old = _custom;
+        _custom = null;
+        _change = BackgroundChange.RestoreDefault;
+        ShowSource(classic ? null : _scene, CoverPlacement.Center);
+        old?.Dispose();
         _overlayTrackBar.Value = classic ? _service.OverlayPercent : _service.CoverDarkness;
-        _imageStatusLabel.Text = classic ? "当前背景：未设置" : DefaultLabel(_previewPanel.Theme);
     }
 
     private void UpdateOverlayPreview()
@@ -256,8 +269,11 @@ public sealed class BackgroundSettingsForm : Form
     {
         try
         {
-            _service.SaveBackground(_previewImage, _change, _previewPanel.Classic,
-                _overlayTrackBar.Value, _previewPanel.Placement);
+            // The user may have picked a photo and then selected a built-in scene for display.
+            void SaveImage() => _service.SaveBackground(_change == BackgroundChange.Replace ? _custom : PreviewImage,
+                _change, _previewPanel.Classic, _overlayTrackBar.Value, _previewPanel.Placement);
+            if (_settings == null || _previewPanel.Classic) SaveImage();
+            else _settings.SaveCover(_scene, _previewPanel.ShowTextShadow, _custom == null || SelectedSource == null, SaveImage);
             base.DialogResult = DialogResult.OK;
             Close();
         }
@@ -267,14 +283,13 @@ public sealed class BackgroundSettingsForm : Form
         }
     }
 
-    private void ReplacePreviewImage(Image? next, BackgroundChange change, CoverPlacement? position = null)
+    internal void PreviewFile(string path)
     {
-        Image? previewImage = _previewImage;
-        _previewImage = next;
-        _change = change;
-        _previewPanel.SetImage(next, position ?? CoverPlacement.Center, change != BackgroundChange.Replace && next != null);
-        _clearButton.Enabled = change == BackgroundChange.Replace || (change == BackgroundChange.Keep && _service.HasImage);
-        _overlayTrackBar.Enabled = next != null;
-        previewImage?.Dispose();
+        var old = _custom;
+        _custom = BackgroundSettingsService.PrepareImage(path);
+        _customName = Path.GetFileName(path);
+        _change = BackgroundChange.Replace;
+        ShowSource(null, CoverPlacement.Center);
+        old?.Dispose();
     }
 }

@@ -213,6 +213,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext
                     Snapshot = _snapshot,
                     Now = now,
                     QuotaStyle = _settings.QuotaStyle,
+                    ShowTextShadow = _settings.ShowTextShadow,
                     Window = _settings.QuotaWindowMode,
                     ShowCloud = _settings.ShowUsageHistory,
                     ShowQuota = _settings.ShowQuotaHistory,
@@ -244,9 +245,9 @@ public sealed partial class TrayApplicationContext : ApplicationContext
     private void ApplyBackground()
     {
         if (_panel == null) return;
-        using var image = _backgroundSettingsService.LoadImage();
+        using var image = Classic != null || _settings.UseCustomCover ? _backgroundSettingsService.LoadImage() : null;
         Dashboard?.ApplyBackground(image, _backgroundSettingsService.CoverDarkness,
-            _backgroundSettingsService.Placement, _settings.DynamicCover);
+            _backgroundSettingsService.Placement, _settings.Scene);
         Classic?.ApplyBackground(image, _backgroundSettingsService.OverlayPercent);
     }
 

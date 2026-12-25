@@ -90,19 +90,100 @@ public sealed class TrayIntegrationTests
     }
 
     [Fact]
-    public void DynamicCoverCanBeEnabledAndRestoredFromAppearance()
+    public void OneBackgroundDialogAppliesSceneAndShadowOnlyOnSave()
     {
         DashboardFormTests.Sta(() =>
         {
             using var test = new Fixture();
-            var item = test.Surface.Item("外观", "动态山景");
-            Assert.False(test.Settings.DynamicCover);
-            item.PerformClick();
-            Assert.True(test.Settings.DynamicCover);
-            Assert.True(new AppSettingsService(test.Store).DynamicCover);
-            item.PerformClick();
+            Pump(() => test.Tray.Snapshot != null);
+            var appearance = test.Surface.Item("外观").DropDownItems.OfType<ToolStripMenuItem>();
+            Assert.DoesNotContain(appearance, i => i.Text is "动态山景" or "动态海景 · 鲸与灯塔" or "文字阴影");
+            test.Tray.ShowDetails();
+            var panel = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            foreach (var save in new[] { false, true })
+            {
+                EditBackground(test, form =>
+                {
+                    var choices = form.Controls.OfType<RadioButton>().ToArray();
+                    var shadow = Assert.Single(form.Controls.OfType<CheckBox>());
+                    var preview = Assert.Single(form.Controls.OfType<BackgroundPreviewPanel>());
+                    Assert.Equal("静态山景", Assert.Single(choices, b => b.Checked).Text);
+                    Assert.False(shadow.Enabled);
+                    Assert.False(choices.Single(b => b.Text == "自选图片").AutoCheck);
+                    choices.Single(b => b.Text == "动态山景").PerformClick();
+                    Assert.True(shadow.Checked);
+                    Assert.Equal(CoverScene.Valley, preview.Scene);
+                    shadow.Checked = false;
+                    choices.Single(b => b.Text == "动态海景").PerformClick();
+                    Assert.Equal("动态海景", Assert.Single(choices, b => b.Checked).Text);
+                    Assert.Equal(CoverScene.PaperTide, preview.Scene);
+                    Assert.False(preview.ShowTextShadow);
+                    Assert.True(test.Settings.ShowTextShadow);
+                    Assert.False(test.Settings.DynamicCover);
+                    form.Controls.OfType<Button>().Single(b => b.Text == (save ? "保存" : "取消")).PerformClick();
+                });
+                var reloaded = new AppSettingsService(test.Store);
+                Assert.Equal(save ? CoverScene.PaperTide : CoverScene.Default, reloaded.Scene);
+                Assert.Equal(!save, reloaded.ShowTextShadow);
+                Assert.Equal(!save, panel.State.ShowTextShadow);
+                Assert.Same(panel, test.Tray.ActivePanel);
+                Assert.False(File.Exists(test.ImagePath));
+            }
+            EditBackground(test, form =>
+            {
+                Assert.False(Assert.Single(form.Controls.OfType<CheckBox>()).Checked);
+                form.Controls.OfType<RadioButton>().Single(b => b.Text == "静态山景").PerformClick();
+                form.Controls.OfType<Button>().Single(b => b.Text == "保存").PerformClick();
+            });
             Assert.False(new AppSettingsService(test.Store).DynamicCover);
         });
+    }
+
+    [Fact]
+    public void SwitchingBetweenSceneryAndSavedPhotoKeepsTheOriginalCopy()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Directory.CreateDirectory(Path.GetDirectoryName(test.ImagePath)!);
+            using (var image = DashboardCoverTests.Landscape())
+                image.Save(test.ImagePath, System.Drawing.Imaging.ImageFormat.Png);
+            var original = File.ReadAllBytes(test.ImagePath);
+            foreach (var custom in new[] { false, true })
+            {
+                EditBackground(test, form =>
+                {
+                    var preview = Assert.Single(form.Controls.OfType<BackgroundPreviewPanel>());
+                    Assert.Equal(custom, preview.UsingDefault);
+                    var source = custom ? "自选图片" : "动态山景";
+                    form.Controls.OfType<RadioButton>().Single(b => b.Text == source).PerformClick();
+                    Assert.Equal(!custom, preview.UsingDefault);
+                    Assert.Equal(!custom, Assert.Single(form.Controls.OfType<CheckBox>()).Enabled);
+                    form.Controls.OfType<Button>().Single(b => b.Text == "保存").PerformClick();
+                });
+                Assert.Equal(custom, new AppSettingsService(test.Store).UseCustomCover);
+                Assert.Equal(original, File.ReadAllBytes(test.ImagePath));
+            }
+        });
+    }
+
+    private static void EditBackground(Fixture test, Action<BackgroundSettingsForm> edit)
+    {
+        // Drive the modal editor on its own UI thread, using only the fixture's in-memory tray.
+        using var timer = new System.Windows.Forms.Timer { Interval = 15 };
+        Exception? error = null;
+        timer.Tick += (_, _) =>
+        {
+            var form = Application.OpenForms.OfType<BackgroundSettingsForm>().FirstOrDefault(f => f.Visible);
+            if (form == null) return;
+            timer.Stop();
+            error = Record.Exception(() => edit(form));
+            if (!form.IsDisposed && form.Visible) form.Close();
+        };
+        timer.Start();
+        test.Surface.Item("外观", "背景图设置…").PerformClick();
+        Assert.False(timer.Enabled);
+        if (error != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
 
     [Fact]

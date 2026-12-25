@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
 using CodexQuota.SystemIntegration;
@@ -161,6 +162,182 @@ public sealed class BackgroundSettingsFormTests
     }
 
     [Fact]
+    public void SeaPreviewKeepsItsArtworkAndCropAcrossThemesWithoutSavingAnImage()
+    {
+        RunInSta(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+            var service = new BackgroundSettingsService(new FakeStore(), path);
+            using var form = new BackgroundSettingsForm(service, scene: CoverScene.PaperTide);
+            var panel = Assert.Single(form.Controls.OfType<BackgroundPreviewPanel>());
+            Assert.True(panel.UsingDefault);
+            Assert.Equal(CoverScene.PaperTide, panel.Scene);
+            var shadow = Assert.Single(form.Controls.OfType<CheckBox>());
+            Assert.True(shadow.Enabled);
+            Assert.True(shadow.Checked);
+            shadow.Checked = false;
+            Assert.False(panel.ShowTextShadow);
+            Assert.Contains(form.Controls.OfType<Label>(), l => l.Text == "默认背景：鲸与灯塔");
+            var initial = Assert.IsType<Bitmap>(panel.Image);
+            panel.SetZoom(162);
+            form.ApplyTheme(ResolvedTheme.Dark);
+            Assert.Same(initial, panel.Image);
+            Assert.Equal(162, panel.Placement.Zoom);
+            Assert.False(File.Exists(path));
+            using var classic = new BackgroundSettingsForm(service, classicLayout: true, scene: CoverScene.PaperTide);
+            Assert.Null(Assert.Single(classic.Controls.OfType<BackgroundPreviewPanel>()).Image);
+            Assert.Empty(classic.Controls.OfType<RadioButton>());
+            Assert.Empty(classic.Controls.OfType<CheckBox>());
+        });
+    }
+
+    [Theory]
+    [InlineData(ResolvedTheme.Dark, true)]
+    [InlineData(ResolvedTheme.Light, false)]
+    public void SwitchingSourcesRetainsTheDraftAndOnlyRedrawsTheTextWhenSwitchingShadows(ResolvedTheme theme, bool dual)
+    {
+        RunInSta(() =>
+        {
+            var store = new FakeStore();
+            var service = new BackgroundSettingsService(store, Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png"));
+            using var form = new BackgroundSettingsForm(service, theme, dualWindow: dual);
+            form.Show();
+            var panel = Assert.Single(form.Controls.OfType<BackgroundPreviewPanel>());
+            var shadow = Assert.Single(form.Controls.OfType<CheckBox>());
+            var sources = form.Controls.OfType<RadioButton>().ToDictionary(b => b.Text);
+            sources["动态海景"].PerformClick();
+            using var frame = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(frame, new Rectangle(Point.Empty, frame.Size));
+            DashboardRenderTests.Save(frame, $"Background-{theme}");
+            var sea = panel.Image;
+            using var before = new Bitmap(panel.Width, panel.Height);
+            panel.DrawToBitmap(before, panel.ClientRectangle);
+            shadow.Checked = false;
+            Assert.Same(sea, panel.Image);
+            using var after = new Bitmap(panel.Width, panel.Height);
+            panel.DrawToBitmap(after, panel.ClientRectangle);
+            Assert.NotEqual(before.GetPixel(73, 37), after.GetPixel(73, 37));
+            var sliders = form.Controls.OfType<TrackBar>().ToDictionary(t => t.AccessibleName!);
+            sliders["封面暗度"].Value = 67;
+            panel.SetZoom(170);
+            var crop = panel.Placement;
+            sources["静态山景"].PerformClick();
+            Assert.False(shadow.Enabled);
+            sources["动态山景"].PerformClick();
+            Assert.True(shadow.Enabled);
+            Assert.False(shadow.Checked);
+            Assert.Equal(crop, panel.Placement);
+            Assert.Equal(67, panel.OverlayPercent);
+            Assert.Null(store.Placement);
+            Assert.Null(store.Cover);
+        });
+    }
+
+    [Theory]
+    [InlineData(ResolvedTheme.Dark, 100)]
+    [InlineData(ResolvedTheme.Light, 125)]
+    [InlineData(ResolvedTheme.Dark, 150)]
+    [InlineData(ResolvedTheme.Light, 200)]
+    public void ShadowSwitchRepaintErasesPreviousContentsAtAnyScale(ResolvedTheme theme, int scale)
+    {
+        RunInSta(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+            using var form = new BackgroundSettingsForm(new BackgroundSettingsService(new FakeStore(), path), theme);
+            var shadow = Assert.Single(form.Controls.OfType<CheckBox>());
+            shadow.Size = new(176 * scale / 100, (int)Math.Round(30 * scale / 100d));
+            var paint = shadow.GetType().GetMethod("OnPaint", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            using var frame = new Bitmap(shadow.Width, shadow.Height);
+            using var graphics = Graphics.FromImage(frame);
+            using var args = new PaintEventArgs(graphics, shadow.ClientRectangle);
+
+            // WinForms can reuse a buffer that still contains a sibling button or the disabled hint.
+            int[] Repaint(Color previous)
+            {
+                graphics.Clear(previous);
+                paint.Invoke(shadow, [args]);
+                return (from y in Enumerable.Range(0, frame.Height)
+                        from x in Enumerable.Range(0, frame.Width)
+                        select frame.GetPixel(x, y).ToArgb()).ToArray();
+            }
+
+            void CheckFrame()
+            {
+                var clean = Repaint(form.BackColor);
+                Assert.Equal(clean, Repaint(Color.Magenta));
+            }
+
+            CheckFrame();
+            form.Controls.OfType<RadioButton>().Single(b => b.Text == "动态海景").Checked = true;
+            Assert.True(shadow.Enabled);
+            CheckFrame();
+            shadow.Checked = false;
+            CheckFrame();
+        });
+    }
+
+    [Fact]
+    public void SavingTheSeaAfterPickingAPhotoKeepsThePhotoAvailableAndTheChosenCrop()
+    {
+        RunInSta(() =>
+        {
+            var folder = Path.Combine(Path.GetTempPath(), $"Background-{Guid.NewGuid():N}");
+            var source = Path.Combine(folder, "source.png");
+            var stored = Path.Combine(folder, "background.png");
+            Directory.CreateDirectory(folder);
+            try
+            {
+                using (var image = new Bitmap(120, 80))
+                {
+                    using var g = Graphics.FromImage(image);
+                    g.Clear(Color.Coral);
+                    image.Save(source, System.Drawing.Imaging.ImageFormat.Png);
+                }
+                var store = new FakeStore();
+                var settings = new AppSettingsService(store);
+                var service = new BackgroundSettingsService(store, stored);
+                using (var picker = new BackgroundSettingsForm(service, settings: settings))
+                {
+                    picker.Show();
+                    picker.PreviewFile(source);
+                    File.Delete(source);
+                    var choices = picker.Controls.OfType<RadioButton>().ToDictionary(b => b.Text);
+                    Assert.True(choices["自选图片"].Checked);
+                    choices["动态海景"].PerformClick();
+                    Assert.Single(picker.Controls.OfType<CheckBox>()).Checked = false;
+                    var sliders = picker.Controls.OfType<TrackBar>().ToDictionary(t => t.AccessibleName!);
+                    sliders["封面缩放"].Value = 139;
+                    sliders["封面暗度"].Value = 60;
+                    Assert.False(service.HasImage);
+                    Assert.Null(store.Placement);
+                    Assert.Null(store.Cover);
+                    picker.Controls.OfType<Button>().Single(b => b.Text == "保存").PerformClick();
+                }
+                var restored = new BackgroundSettingsService(store, stored);
+                using var reopened = new BackgroundSettingsForm(restored, settings: new AppSettingsService(store));
+                reopened.Show();
+                var preview = Assert.Single(reopened.Controls.OfType<BackgroundPreviewPanel>());
+                Assert.True(preview.UsingDefault);
+                Assert.Equal(CoverScene.PaperTide, preview.Scene);
+                Assert.False(preview.ShowTextShadow);
+                Assert.Equal(139, preview.Placement.Zoom);
+                Assert.Equal(60, preview.OverlayPercent);
+                reopened.Controls.OfType<RadioButton>().Single(b => b.Text == "自选图片").PerformClick();
+                Assert.False(preview.UsingDefault);
+                Assert.Equal(Color.Coral.ToArgb(), Assert.IsType<Bitmap>(preview.Image).GetPixel(5, 5).ToArgb());
+                reopened.Controls.OfType<Button>().Single(b => b.Text == "取消").PerformClick();
+                Assert.False(new AppSettingsService(store).UseCustomCover);
+            }
+            finally
+            {
+                if (File.Exists(source)) File.Delete(source);
+                if (File.Exists(stored)) File.Delete(stored);
+                Directory.Delete(folder);
+            }
+        });
+    }
+
+    [Fact]
     public void DashboardShowsLiveCoverDarknessWithoutChangingStoredSettings()
     {
         RunInSta(() =>
@@ -259,8 +436,12 @@ public sealed class BackgroundSettingsFormTests
         }
     }
 
-    private sealed class FakeStore : IBackgroundSettingsStore
+    private sealed class FakeStore : IBackgroundSettingsStore, IAppSettingsStore
     {
+        private readonly Dictionary<string, string> _preferences = [];
+        public string? Read(string name) => _preferences.GetValueOrDefault(name);
+        public void Write(string name, string value) => _preferences[name] = value;
+
         public int? Value { get; set; }
 
         public int? Cover { get; set; }

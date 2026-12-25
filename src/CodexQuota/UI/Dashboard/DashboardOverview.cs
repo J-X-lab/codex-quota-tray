@@ -1,42 +1,65 @@
+using CodexQuota.SystemIntegration;
+
 namespace CodexQuota.UI.Dashboard;
 
 internal static partial class DashboardRenderer
 {
+    // The shade and the text share the same layout, including the small clock before the reset time.
+    private readonly record struct ReadoutLine(string Text, Rectangle Box, int Size, bool Bold = false)
+    {
+        internal RectangleF Measure(DashCanvas d, int prefix = 0) =>
+            new(Box.X - prefix, Box.Y + (Box.Height - Size) / 2f,
+                Math.Min(Box.Width, d.LabelWidth(Text, Size, Bold)) + prefix, Size);
+
+        internal void Draw(DashCanvas d, Color color) =>
+            d.Label(Text, Box.X, Box.Y, Box.Width, Box.Height, Size, color, Bold);
+    }
+
     private static void Overview(DashCanvas d, DashboardLayout layout, DashboardState s, CoverColors cover,
-        bool deferGauge = false)
+        int darkness, bool deferGauge = false)
     {
         var q = s.Snapshot;
         var y = layout.Hero.Y;
+        const int left = 161;
+        const int clockWidth = 20;
+        var vm = q == null ? null : DetailsViewModel.Create(q, s.Status, TimeZoneInfo.Local);
+        var name = vm?.PrimaryWindowName ?? "正在等待额度";
+        if (!name.EndsWith("额度", StringComparison.Ordinal)) name += "额度";
+        ReadoutLine title = vm == null
+            ? new(name, new(162, y + 17, 200, 30), 18, true)
+            : new(name, new(left, y + 20, 206, 24), 14, true);
+        ReadoutLine countdown = q switch
+        {
+            null => new("请确认本机 Codex 已登录", new(162, y + 48, 208, 22), 13),
+            { ResetsAt: null } => new("重置时间待同步", new(left, y + 52, 206, 38), 18, true),
+            _ => new(DashText.Countdown(q.ResetsAt, s.Now), new(left - 1, y + 44, 206, 38), 23, true)
+        };
+        ReadoutLine? reset = q?.ResetsAt is { } deadline
+            ? new($"{deadline.LocalDateTime:MM/dd  HH:mm}  重置", new(left + clockWidth, y + 84, 176, 24), 13)
+            : null;
+        if (cover.Scene != CoverScene.Default)
+            ValleyScene.Shade(d.G, layout.Hero, Math.Clamp(darkness, 0, 100) / 100f, s.ShowTextShadow
+                ? [title.Measure(d), countdown.Measure(d), reset?.Measure(d, clockWidth) ?? RectangleF.Empty]
+                : []);
+
         if (!deferGauge) QuotaGauge.Draw(d, y, cover, s.QuotaStyle, q?.RemainingPercent);
         if (s.HasExtras) Benefits(d, layout.Extras, s);
-        if (q is null)
+        title.Draw(d, cover.Primary);
+        countdown.Draw(d, q == null ? cover.Text : cover.Primary);
+        if (reset is { } time)
         {
-            d.Label("正在等待额度", 162, y + 17, 200, 30, 18, cover.Primary, true);
-            d.Label("请确认本机 Codex 已登录", 162, y + 48, 208, 22, 13, cover.Text);
-            return;
-        }
-        var vm = DetailsViewModel.Create(q, s.Status, TimeZoneInfo.Local);
-        var name = vm.PrimaryWindowName.EndsWith("额度", StringComparison.Ordinal)
-            ? vm.PrimaryWindowName : vm.PrimaryWindowName + "额度";
-        const int left = 161;
-        d.Label(name, left, y + 20, 206, 24, 14, cover.Primary, true);
-
-        if (q.ResetsAt is { } deadline)
-        {
-            d.Label(DashText.Countdown(deadline, s.Now), left - 1, y + 44, 206, 38, 23, cover.Primary, true);
-            var cy = y + 96;
+            var cy = time.Box.Y + time.Box.Height / 2;
             using var clock = new Pen(cover.Text, 1.25f);
             d.G.DrawEllipse(clock, left + 1, cy - 6, 12, 12);
             d.Line(cover.Text, left + 7, cy - 3.5f, left + 7, cy, 1.25f);
             d.Line(cover.Text, left + 7, cy, left + 9.5f, cy + 1.5f, 1.25f);
-            d.Label($"{deadline.LocalDateTime:MM/dd  HH:mm}  重置", left + 20, cy - 12, 176, 24, 13, cover.Text);
+            time.Draw(d, cover.Text);
         }
-        else d.Label("重置时间待同步", left, y + 52, 206, 38, 18, cover.Primary, true);
-        if (vm.SecondaryWindow is { } secondary)
+        if (vm?.SecondaryWindow is { } secondary)
         {
             d.Line(cover.Divider, 36, y + 129, 364, y + 129);
             d.Label($"{secondary.Name}剩余   {secondary.RemainingText}", 36, y + 135, 150, 23, 14, cover.Primary, true);
-            d.Label(q.SecondaryWindow?.ResetsAt is { } reset ? $"{reset.LocalDateTime:MM/dd HH:mm}  重置" : "重置时间待同步",
+            d.Label(q?.SecondaryWindow?.ResetsAt is { } nextReset ? $"{nextReset.LocalDateTime:MM/dd HH:mm}  重置" : "重置时间待同步",
                 183, y + 136, 180, 22, 12, cover.Text, false, Right);
             d.Track(new(36, y + 164, 328, 5), secondary.RemainingPercent / 100d,
                 cover.BarTrack, cover.Gauge(secondary.RemainingPercent));

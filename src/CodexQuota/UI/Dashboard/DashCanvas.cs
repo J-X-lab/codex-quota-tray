@@ -29,10 +29,8 @@ internal sealed class DashCanvas : IDisposable
         foreach (var font in _fonts.Values) font.Dispose();
     }
 
-    internal void Label(string value, float x, float y, float w, float h, float size,
-        Color color, bool bold = false, StringAlignment align = StringAlignment.Near, bool latin = false)
+    private Font LabelFont(float size, bool bold, bool latin)
     {
-        if (value.Length == 0 || w <= 0 || h <= 0) return;
         var key = (size, bold, latin);
         if (!_fonts.TryGetValue(key, out var font))
         {
@@ -40,6 +38,21 @@ internal sealed class DashCanvas : IDisposable
                 bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
             _fonts.Add(key, font);
         }
+        return font;
+    }
+
+    internal float LabelWidth(string value, float size, bool bold)
+    {
+        using var format = StringFormat.GenericTypographic;
+        format.FormatFlags = StringFormatFlags.NoWrap;
+        return G.MeasureString(value, LabelFont(size, bold, false), PointF.Empty, format).Width;
+    }
+
+    internal void Label(string value, float x, float y, float w, float h, float size,
+        Color color, bool bold = false, StringAlignment align = StringAlignment.Near, bool latin = false)
+    {
+        if (value.Length == 0 || w <= 0 || h <= 0) return;
+        var font = LabelFont(size, bold, latin);
         using var format = new StringFormat(StringFormat.GenericTypographic)
         {
             Alignment = align,

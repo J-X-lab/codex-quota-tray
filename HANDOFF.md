@@ -12,7 +12,7 @@
 
 v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样以及 Pro 的单周额度适配。历史构建保存在本地 `artifacts` 目录。后续未经用户明确要求发布，不要覆盖当前版本。
 
-当前源码为 **v2.0 Preview 14**。运行 `scripts\preview.ps1` 后，.NET 8 依赖版位于 `artifacts\v2-preview\CodexQuota-net8-x64-v2.0-preview.14.exe`。预览与正式程序共享单实例、注册表、背景、登录态和历史文件。预览程序不修改 Windows 启动项。通过托盘菜单“外观 → 经典布局”可恢复旧版表现。使用方式与快捷键见 README。
+当前源码为 **v2.0 Preview 15**。运行 `scripts\preview.ps1` 后，.NET 8 依赖版位于 `artifacts\v2-preview\CodexQuota-net8-x64-v2.0-preview.15.exe`。预览与正式程序共享单实例、注册表、背景、登录态和历史文件。预览程序不修改 Windows 启动项。通过托盘菜单“外观 → 经典布局”可恢复旧版表现。使用方式与快捷键见 README。
 
 ## 2. 当前功能
 
@@ -31,9 +31,10 @@ v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样
 - 详情卡弹出时使用 160ms 淡入和 8px 上移动画；隐藏仍立即完成。
 - 支持白天、夜间和跟随系统主题。
 - 默认面板右上角的日夜开关沿用原主题设置。鼠标悬停或键盘聚焦时在后台准备另一张默认封面，切换时用两张缓存画面做 520 毫秒的圆形过渡。开关静止时不触发动画重绘，隐藏面板时释放备用封面。禁用动画或启用高对比度时直接切换。只有键盘聚焦时显示焦点框。
-- 新版顶部封面使用 `src\CodexQuota\Assets\` 下的嵌入资源。白天为 `Sunrise-Mountains.png`（晨光山景，深色文字），夜间为 `Sunset-Mountains.png`（落日山景，浅色文字）。面板与设置预览响应主题变化，位置与暗度共用。自选图优先且沿用深色蒙层；缺失或损坏时回退到当前主题的山景，不把内置图写入用户目录。经典布局没有自选图时保留纯色背景。
-- “外观 → 动态山景”用 `DynamicCover` 保存开关，默认关闭。启用时，`ValleyScene` 按北京时间合成 `ValleyLayers.png`，浅色和深色共用同一帧。概览用一层柔和渐变衬托读数，顶部天空与右侧山口留亮，双窗口底部独立压暗。仅在面板可见且允许动画时播放飞鸟，隐藏面板会停表。自选图优先，经典布局不受影响。
-- 新版顶部封面在“外观 → 背景图设置…”中可拖动、方向键微调、滚轮或滑块缩放（100–300%）、恢复居中。设置预览和实际面板共用裁剪计算。经典版保留全卡背景。自选图共用，封面暗度 `DashboardCoverDarkness` 首次沿用旧 `BackgroundOverlayPercent`，修改后独立保存。
+- 新版顶部封面使用 `src\CodexQuota\Assets\` 下的嵌入资源。白天为 `Sunrise-Mountains.png`（晨光山景，深色文字），夜间为 `Sunset-Mountains.png`（落日山景，浅色文字）。面板与设置预览响应主题变化，位置与暗度共用。自选图沿用深色蒙层，缺失或损坏时回退到已选内置场景，不把内置图写入用户目录。经典布局没有自选图时保留纯色背景。
+- Preview 15 用 `CoverScene` 记录静态封面、动态山景或“动态海景 · 鲸与灯塔”。缺少新设置时沿用旧 `DynamicCover` 开关。旧版默认优先显示已有图片。新版用 `UseCustomCover` 记录是否启用图片副本，切换内置场景保留副本。动态场景共用 `ShowTextShadow`，缺省开启。两种动态场景按北京时间更新日照，深浅主题共用同一帧。额度概览和设置预览由 `ValleyScene.Shade` 按每行文字的实际宽度绘制径向渐变，重叠处有暗度上限。渐变与文字一起缓存，不随海景动画逐帧重算。
+- 山景由 `ValleyScene` 合成。海景由 `PaperTideScene` 以 GDI+ 绘制，按分钟和单、双窗口尺寸缓存纸层。额度概览在缓存的文字和图表下方合成海景，沿用面板动画计时器。切走页面、禁用动画或打开背景设置时使用静帧，面板隐藏后停表并释放纸层。
+- 新版顶部封面在“外观 → 背景图设置…”中统一选择静态山景、动态山景、动态海景、自选图片和文字阴影。可拖动、方向键微调、滚轮或滑块缩放（100–300%）、恢复居中。设置预览和实际面板共用裁剪计算。经典版保留全卡背景。自选图共用，封面暗度 `DashboardCoverDarkness` 首次沿用旧 `BackgroundOverlayPercent`，修改后独立保存。
 - 新版 Token 柱悬停时高亮该列并在标题栏显示日期或时间段和简写值，单击锁定显示精确整数；额度读数放在横轴。切换时间范围或账号会清除相应锁点，刷新时尽量保留原时间。
 - Windows 支持时使用原生 DWM 圆角，不支持时使用 WinForms Region 回退。
 - 支持 Codex `account/usage/read` Token 日用量曲线；缺失日期补零。
@@ -91,7 +92,7 @@ Codex app-server 方法：
 - `src\CodexQuota\Analytics\`：本机受限增量读取、分桶、去重和模型明细。
 - `src\CodexQuota\UI\DetailsForm.cs`：额度卡片布局、自定义背景和动态内容。
 - `src\CodexQuota\UI\QuotaWindowSummaryControl.cs`：Plus 周额度摘要卡片。
-- `src\CodexQuota\UI\BackgroundSettingsForm.cs` / `BackgroundPreviewPanel.cs`：预览、位置、暗度和经典背景设置。新版按原图焦点和缩放保存 `DashboardCoverPlacement`，旧配置默认居中。拖动只改草稿，单独调位置不重写图片；更换图片或恢复默认时从居中开始。新版“恢复默认”和经典版“清除图片”都在保存后才删除共享的自选图副本。
+- `src\CodexQuota\UI\BackgroundSettingsForm.cs` / `BackgroundScenePicker.cs` / `BackgroundPreviewPanel.cs` 负责场景切换、阴影、预览、位置、暗度和经典背景设置。确认保存时，`AppSettingsService.SaveCover` 先保存场景偏好，再调用 `SaveBackground`，后者失败时回滚偏好。新版按原图焦点和缩放保存 `DashboardCoverPlacement`，旧配置默认居中。拖动只改草稿，单独调位置不重写图片；更换图片或恢复默认时从居中开始。新版“恢复默认”和经典版“清除图片”都在保存后才删除共享的自选图副本。
 - `src\CodexQuota\UI\Dashboard\CoverCrop.cs` / `DashboardCover.cs`：按卡片尺寸、预览可见区与图片焦点换算，缩放以光标为锚点，卡片内容不跟随图片移动。
 - `src\CodexQuota\UI\HistoryChartControl.cs`：Token/额度曲线绘制。
 - `src\CodexQuota\Codex\CodexAppServerClient.cs`：app-server JSON 行协议和账号接口。
@@ -124,7 +125,7 @@ Codex app-server 方法：
 dotnet test .\CodexQuota.sln -c Release -p:NuGetAudit=false
 ```
 
-Preview 14 源码的 Release 全量 529 项测试通过。更新测试使用模拟 Git、HTTP 返回和隔离文件。托盘使用内存替身，涉及焦点的 WinForms 测试在 Desktop 集合内串行执行，不要在同一桌面并行跑多份测试进程。单实例用例需要正常的 Windows 命名管道权限。
+Preview 15 已通过 Release 全量 556 项测试，覆盖文字阴影开关在 100%、125%、150% 和 200% 缩放下的重绘。更新测试使用模拟 Git、HTTP 返回和隔离文件。托盘使用内存替身，涉及焦点的 WinForms 测试在 Desktop 集合内串行执行，不要在同一桌面并行跑多份测试进程。单实例用例需要正常的 Windows 命名管道权限。
 
 ```powershell
 # 生成 v2.0 预览单文件，已有同名预览时拒绝覆盖

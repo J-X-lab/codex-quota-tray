@@ -17,6 +17,32 @@ public sealed class AppSettingsServiceTests
     }
 
     [Fact]
+    public void LegacyValleyAndExistingPhotoArePreservedUntilAnExplicitSave()
+    {
+        var store = new FakeStore { Values = { ["DynamicCover"] = "True" } };
+        var settings = new AppSettingsService(store);
+        Assert.Equal(CoverScene.Valley, settings.Scene);
+        Assert.True(settings.UseCustomCover);
+        Assert.True(settings.ShowTextShadow);
+        Assert.Single(store.Values);
+    }
+
+    [Fact]
+    public void FailedImageSaveRollsBackTheNewSceneAndShadowTogether()
+    {
+        var store = new FakeStore();
+        var settings = new AppSettingsService(store);
+        Assert.Throws<IOException>(() => settings.SaveCover(CoverScene.PaperTide, false, false,
+            () => throw new IOException("Cannot save image")));
+        foreach (var current in new[] { settings, new AppSettingsService(store) })
+        {
+            Assert.Equal(CoverScene.Default, current.Scene);
+            Assert.True(current.UseCustomCover);
+            Assert.True(current.ShowTextShadow);
+        }
+    }
+
+    [Fact]
     public void Constructor_UsesRecommendedDefaults()
     {
         var service = new AppSettingsService(new FakeStore());
@@ -24,6 +50,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(TimeSpan.FromMinutes(1), service.RefreshInterval);
         Assert.Equal(AppThemeMode.FollowSystem, service.ThemeMode);
         Assert.Equal(QuotaStyle.AnimatedRing, service.QuotaStyle);
+        Assert.True(service.ShowTextShadow);
         Assert.True(service.ShowUsageHistory);
         Assert.Equal(UsageHistoryRange.Days30, service.UsageRange);
         Assert.True(service.ShowQuotaHistory);
@@ -40,6 +67,7 @@ public sealed class AppSettingsServiceTests
         service.SetRefreshInterval(TimeSpan.FromSeconds(30));
         service.SetThemeMode(AppThemeMode.Dark);
         service.SetQuotaStyle(QuotaStyle.WaterLevel);
+        service.SetShowTextShadow(false);
         service.SetShowUsageHistory(false);
         service.SetUsageRange(UsageHistoryRange.Days90);
         service.SetShowQuotaHistory(false);
@@ -50,6 +78,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(TimeSpan.FromSeconds(30), reloaded.RefreshInterval);
         Assert.Equal(AppThemeMode.Dark, reloaded.ThemeMode);
         Assert.Equal(QuotaStyle.WaterLevel, reloaded.QuotaStyle);
+        Assert.False(reloaded.ShowTextShadow);
         Assert.False(reloaded.ShowUsageHistory);
         Assert.Equal(UsageHistoryRange.Days90, reloaded.UsageRange);
         Assert.False(reloaded.ShowQuotaHistory);
@@ -76,6 +105,7 @@ public sealed class AppSettingsServiceTests
                 ["RefreshInterval"] = "13",
                 ["ThemeMode"] = "Unknown",
                 ["QuotaStyle"] = "99",
+                ["ShowTextShadow"] = "unknown",
                 ["ShowUsageHistory"] = "maybe",
                 ["UsageRange"] = "Days365",
                 ["QuotaRange"] = "Yesterday",
@@ -88,6 +118,7 @@ public sealed class AppSettingsServiceTests
         Assert.Equal(AppSettingsService.DefaultRefreshInterval, service.RefreshInterval);
         Assert.Equal(AppThemeMode.FollowSystem, service.ThemeMode);
         Assert.Equal(QuotaStyle.AnimatedRing, service.QuotaStyle);
+        Assert.True(service.ShowTextShadow);
         Assert.True(service.ShowUsageHistory);
         Assert.Equal(UsageHistoryRange.Days30, service.UsageRange);
         Assert.Equal(QuotaHistoryRange.Hours24, service.QuotaRange);

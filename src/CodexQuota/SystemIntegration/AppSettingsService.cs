@@ -26,8 +26,11 @@ public sealed class AppSettingsService
 
     public bool ShowUsageHistory { get; private set; }
     public bool ClassicLayout { get; private set; }
-    public bool DynamicCover { get; private set; }
+    public CoverScene Scene { get; private set; }
+    public bool DynamicCover => Scene != CoverScene.Default;
     public QuotaStyle QuotaStyle { get; private set; }
+    public bool ShowTextShadow { get; private set; }
+    public bool UseCustomCover { get; private set; }
 
     public UsageHistoryRange UsageRange { get; private set; }
 
@@ -45,8 +48,14 @@ public sealed class AppSettingsService
         ThemeMode = ParseEnum(ReadSafely("ThemeMode"), AppThemeMode.FollowSystem);
         ShowUsageHistory = ReadBoolean("ShowUsageHistory", defaultValue: true);
         ClassicLayout = ReadBoolean("ClassicLayout", defaultValue: false);
-        DynamicCover = ReadBoolean("DynamicCover", defaultValue: false);
+        // Preview 14 and earlier only had an on/off setting for the valley.
+        Scene = ReadSafely("CoverScene") is { } scene
+            ? ParseEnum(scene, CoverScene.Default)
+            : ReadBoolean("DynamicCover", defaultValue: false) ? CoverScene.Valley : CoverScene.Default;
         QuotaStyle = ParseEnum(ReadSafely("QuotaStyle"), QuotaStyle.AnimatedRing);
+        ShowTextShadow = ReadBoolean("ShowTextShadow", defaultValue: true);
+        // Existing installations prefer their saved picture until a built-in scene is explicitly selected.
+        UseCustomCover = ReadBoolean("UseCustomCover", defaultValue: true);
         UsageRange = ParseEnum(ReadSafely("UsageRange"), UsageHistoryRange.Days30);
         ShowQuotaHistory = ReadBoolean("ShowQuotaHistory", defaultValue: true);
         var range = ReadSafely("QuotaRange");
@@ -83,16 +92,48 @@ public sealed class AppSettingsService
         ClassicLayout = value;
     }
 
-    public void SetDynamicCover(bool value)
+    public void SetDynamicCover(bool value) => SetScene(value ? CoverScene.Valley : CoverScene.Default);
+
+    public void SetScene(CoverScene scene)
     {
-        WriteBoolean("DynamicCover", value);
-        DynamicCover = value;
+        WriteEnum("CoverScene", scene);
+        Scene = scene;
     }
 
     public void SetQuotaStyle(QuotaStyle value)
     {
         WriteEnum("QuotaStyle", value);
         QuotaStyle = value;
+    }
+
+    public void SetShowTextShadow(bool value)
+    {
+        WriteBoolean("ShowTextShadow", value);
+        ShowTextShadow = value;
+    }
+
+    internal void SaveCover(CoverScene scene, bool showTextShadow, bool useCustomCover, Action saveImage)
+    {
+        var previous = (Scene, ShowTextShadow, UseCustomCover);
+        try
+        {
+            Apply(scene, showTextShadow, useCustomCover);
+            saveImage();
+        }
+        catch
+        {
+            Apply(previous.Scene, previous.ShowTextShadow, previous.UseCustomCover);
+            throw;
+        }
+
+        void Apply(CoverScene next, bool shadow, bool custom)
+        {
+            if (next != Scene) SetScene(next);
+            if (shadow != ShowTextShadow) SetShowTextShadow(shadow);
+            if (custom == UseCustomCover) return;
+            WriteBoolean("UseCustomCover", custom);
+            UseCustomCover = custom;
+        }
     }
 
     public void SetUsageRange(UsageHistoryRange value)

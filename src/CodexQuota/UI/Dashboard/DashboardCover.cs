@@ -8,13 +8,15 @@ internal static partial class DashboardRenderer
 {
     internal static void DrawCoverPreview(Graphics graphics, Rectangle bounds, ResolvedTheme theme,
         Image? image, int darkness, bool dual, CoverPlacement? placement = null, bool usingDefault = false,
-        bool valley = false, QuotaStyle quotaStyle = QuotaStyle.AnimatedRing)
+        CoverScene scene = CoverScene.Default, QuotaStyle quotaStyle = QuotaStyle.AnimatedRing,
+        bool showTextShadow = true)
     {
         var now = DateTimeOffset.Now;
         var sample = DashboardState.Initial with
         {
             Now = now,
             QuotaStyle = quotaStyle,
+            ShowTextShadow = showTextShadow,
             Snapshot = dual
                 ? new(28, 72, 300, now.AddMinutes(174), now, new(41, 59, 10080, now.AddDays(3)))
                 : new(35, 65, 10080, now.AddDays(5), now),
@@ -28,9 +30,9 @@ internal static partial class DashboardRenderer
         if (scale <= 0) return;
         using var d = new DashCanvas(graphics, For(theme), scale);
         d.G.TranslateTransform(frame.Bounds.Left / scale - r.Left, frame.Bounds.Top / scale - r.Top);
-        var cover = CoverColors.For(theme, usingDefault && image != null, valley);
+        var cover = CoverColors.For(theme, usingDefault && image != null, scene);
         Hero(d, r, sample, image, darkness, placement ?? CoverPlacement.Center, cover);
-        Overview(d, layout, sample, cover);
+        Overview(d, layout, sample, cover, darkness);
     }
 
     // The cover belongs to the summary. Keep the plot backgrounds, tabs and gutters opaque.
@@ -41,19 +43,16 @@ internal static partial class DashboardRenderer
         var water = state.QuotaStyle == QuotaStyle.WaterLevel;
         using var photo = new TextureBrush(image, WrapMode.TileFlipXY);
         var crop = CoverCrop.Source(image.Size, r.Size, ArtworkPosition(page, placement, cover));
-        if (cover.IsValley && page != DashPage.Overview && placement == CoverPlacement.Center)
+        if (cover.Scene != CoverScene.Default && page != DashPage.Overview && placement == CoverPlacement.Center)
             crop.Y = 0;
         var scale = r.Width / crop.Width;
         photo.TranslateTransform(r.X - crop.X * scale, r.Y - crop.Y * scale);
         photo.ScaleTransform(scale, scale);
         d.G.FillPath(photo, path);
 
+        // The overview shades the measured labels on both live and still scenery.
+        if (cover.Scene != CoverScene.Default && page == DashPage.Overview) return;
         var strength = Math.Clamp(darkness, 0, 100) / 100f;
-        if (cover.IsValley && page == DashPage.Overview)
-        {
-            ValleyScene.Shade(d.G, r, path, strength);
-            return;
-        }
         if (cover.Daylight)
         {
             // Fade the daylight artwork towards white at low darkness. Leave its sunrise visible.

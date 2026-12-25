@@ -80,7 +80,7 @@ internal static partial class ValleyScene
             }
             Array.Fill(result, floor, Area, result.Length - Area);
         }
-        var bitmap = FromPixels(result, height);
+        var bitmap = FromPixels(result, Width, height);
         using var g = Graphics.FromImage(bitmap);
         var windows = 1 - .91 * Smooth(.15, .84, day);
         using var lamp = new SolidBrush(Color.FromArgb((int)(windows * 250), 255, 212, 131));
@@ -225,11 +225,11 @@ internal static partial class ValleyScene
              | ((((a & 0x00ff00) * v + (b & 0x00ff00) * u) >> 8) & 0x00ff00);
     }
 
-    private static Bitmap FromPixels(int[] pixels, int height)
+    private static Bitmap FromPixels(int[] pixels, int width, int height)
     {
-        var bitmap = new Bitmap(Width, height, PixelFormat.Format32bppArgb);
-        var data = bitmap.LockBits(new(0, 0, Width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-        try { Marshal.Copy(pixels, 0, data.Scan0, pixels.Length); }
+        var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        var data = bitmap.LockBits(new(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try { Marshal.Copy(pixels, 0, data.Scan0, width * height); }
         finally { bitmap.UnlockBits(data); }
         return bitmap;
     }

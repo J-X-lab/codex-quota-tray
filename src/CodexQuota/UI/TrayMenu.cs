@@ -46,11 +46,6 @@ public sealed partial class TrayApplicationContext
             ("原版圆环", QuotaStyle.OriginalRing), ("水位数字", QuotaStyle.WaterLevel) })
             Toggle(_quotaStyles.DropDownItems, name, () => _settings.QuotaStyle == style,
                 () => _settings.SetQuotaStyle(style));
-        Toggle(options, "动态山景", () => _settings.DynamicCover, () =>
-        {
-            _settings.SetDynamicCover(!_settings.DynamicCover);
-            ApplyBackground();
-        });
         options.Add("背景图设置…", null, (_, _) => ConfigureBackground());
         Toggle(options, "经典布局", () => _settings.ClassicLayout, SwitchLayout, false);
         CreateChartMenus();

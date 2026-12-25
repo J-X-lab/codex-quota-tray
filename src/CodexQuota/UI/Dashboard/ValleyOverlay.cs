@@ -1,52 +1,82 @@
+using System.Buffers;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using static System.Math;
 
 namespace CodexQuota.UI.Dashboard;
 
 internal static partial class ValleyScene
 {
-    // Shared by both UI themes. The contrast behind the text stays anchored when the scenery is dragged.
-    private static readonly Lazy<Bitmap> Readout = new(BuildReadout);
-
-    private static Bitmap BuildReadout()
+    // The readout lives on the cached UI layer. Its position is independent of animated or cropped scenery.
+    internal static void Shade(Graphics g, Rectangle r, float strength, ReadOnlySpan<RectangleF> lines)
     {
-        // Leave the high sky and the sunset pass clear. A single soft gradient
-        // spans the gauge and all three lines of text, regardless of the style.
-        const int fullHeight = 372;
-        Span<double> horizontal = stackalloc double[Width];
-        for (var column = 0; column < Width; column++)
-        {
-            var x = (column + .5) * .5;
-            horizontal[column] = (15 + 90 * Smooth(-57, 156, x)) * (1 - Smooth(235, 325, x));
-        }
-        var pixels = new int[Width * fullHeight];
-        for (var row = 0; row < fullHeight; row++)
-        {
-            var y = (row + .5) * .5;
-            var vertical = .96 * Smooth(13, 44, y) * (1 - .87 * Smooth(95, 149, y));
-            // The secondary window sits below the 130 px landscape.
-            var lower = 255 * .38 * Smooth(130, 140, y);
-            for (var column = 0; column < Width; column++)
-            {
-                var alpha = (int)Round(Max(horizontal[column] * vertical, lower));
-                pixels[row * Width + column] = (alpha << 24) | 0x051229;
-            }
-        }
-        return FromPixels(pixels, fullHeight);
-    }
-
-    internal static void Shade(Graphics g, Rectangle r, GraphicsPath path, float strength)
-    {
-        using var attributes = new ImageAttributes();
-        attributes.SetColorMatrix(new ColorMatrix { Matrix33 = Min(1, .62f + .49f * strength) });
-        using var brush = new TextureBrush(Readout.Value, new Rectangle(Point.Empty, Readout.Value.Size), attributes);
-        brush.TranslateTransform(r.X, r.Y);
-        brush.ScaleTransform(.5f, .5f);
-        g.FillPath(brush, path);
+        // No measured lines means the user switched off the text and gauge shadows.
+        // The secondary strip and the overall cover darkness remain independent.
+        var needsMask = !lines.IsEmpty || r.Height > 130;
+        if (!needsMask && strength <= .78f) return;
+        using var path = DetailsCardChrome.CreateRoundedPath(r, 16);
+        if (needsMask) DrawMask(g, r, path, lines, Min(1, .62 + .49 * strength));
         if (strength <= .78f) return;
         using var extra = new SolidBrush(Color.FromArgb((int)((strength - .78f) * 420), 5, 18, 41));
         g.FillPath(extra, path);
+    }
+
+    private static void DrawMask(Graphics g, Rectangle r, GraphicsPath path, ReadOnlySpan<RectangleF> lines, double factor)
+    {
+        const double limit = 120;
+        var pixels = ArrayPool<int>.Shared.Rent(r.Width * r.Height);
+        var saved = g.Save();
+        try
+        {
+            Span<double> row = stackalloc double[r.Width];
+            var gauge = QuotaGauge.Bounds(r.Top);
+            for (var y = 0; y < r.Height; y++)
+            {
+                row.Clear();
+                var cy = r.Top + y + .5;
+                // Keep the glow centered on the number as the ring or water level changes.
+                if (!lines.IsEmpty)
+                    Spread(row, gauge.Left + gauge.Width / 2d - r.Left, cy - (gauge.Top + gauge.Height / 2d),
+                        76, 62, 102 / limit);
+                foreach (var line in lines)
+                {
+                    if (line.IsEmpty) continue;
+                    // Extend past the first and last glyphs, with more room for the large countdown.
+                    Spread(row, line.X + line.Width / 2 - r.Left, cy - (line.Y + line.Height / 2),
+                        line.Width * .615 + 33, line.Height * .87 + 16, (line.Height > 20 ? 115 : 101) / limit);
+                }
+                // Keep the secondary allowance below the landscape at its existing contrast.
+                var lower = 255 * .38 * Smooth(130, 140, y + .5);
+                for (var x = 0; x < r.Width; x++)
+                {
+                    var alpha = (int)Round(Max(limit * row[x], lower) * factor);
+                    pixels[y * r.Width + x] = (alpha << 24) | 0x051229;
+                }
+            }
+            using var mask = FromPixels(pixels, r.Width, r.Height);
+            g.SetClip(path, CombineMode.Intersect);
+            // The falloff is already smooth at logical resolution. Keep resampling local to this mask.
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.DrawImage(mask, r);
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(pixels);
+            g.Restore(saved);
+        }
+    }
+
+    private static void Spread(Span<double> row, double cx, double dy, double rx, double ry, double opacity)
+    {
+        if (Abs(dy) >= ry) return;
+        var vertical = dy * dy / (ry * ry);
+        var end = Min(row.Length, (int)Ceiling(cx + rx));
+        for (var x = Max(0, (int)(cx - rx)); x < end; x++)
+        {
+            var dx = (x + .5 - cx) / rx;
+            var amount = opacity * Smooth(1, 0, dx * dx + vertical);
+            // Draw into the remaining transparency so adjacent rows share one opacity ceiling.
+            row[x] += (1 - row[x]) * amount;
+        }
     }
 
     internal const int FlightMs = 18000;

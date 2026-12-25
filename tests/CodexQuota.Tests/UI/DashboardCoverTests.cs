@@ -29,7 +29,7 @@ public sealed class DashboardCoverTests
         Bitmap Render(int used) => DashboardRenderer.Render(state with
         {
             Snapshot = quota with { UsedPercent = used, RemainingPercent = 100 - used }
-        }, layout, theme, scale, valley, 60, usingDefault: true, valley: true);
+        }, layout, theme, scale, valley, 60, usingDefault: true, scene: CoverScene.Valley);
         using var normal = Render(63);
         using var empty = Render(100);
         var ringChanged = false;

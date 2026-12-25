@@ -42,7 +42,7 @@ public sealed partial class TrayApplicationContext
         var wasOpen = PanelVisible;
         _panel?.Hide();
         using var dialog = new BackgroundSettingsForm(_backgroundSettingsService, _theme,
-            _settings.ClassicLayout, _snapshot?.SecondaryWindow != null, _settings.DynamicCover, _settings.QuotaStyle);
+            _settings.ClassicLayout, _snapshot?.SecondaryWindow != null, settings: _settings);
         bool saved;
         ThemeChanged += dialog.ApplyTheme;
         try { saved = dialog.ShowDialog() == DialogResult.OK; }

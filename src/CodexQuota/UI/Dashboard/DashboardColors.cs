@@ -1,3 +1,5 @@
+using CodexQuota.SystemIntegration;
+
 namespace CodexQuota.UI.Dashboard;
 
 internal sealed class DashboardColors
@@ -52,14 +54,20 @@ internal sealed record CoverColors(bool Daylight, Color Primary, Color Text, Col
     private static readonly CoverColors Dawn = new(true, Rgb(0x102F42), Rgb(0x244657), Rgb(0x00614F),
         Rgb(0x783B08), Rgb(0xA32832), Rgb(0x91B9BF), Color.FromArgb(70, 28, 81, 96), Rgb(0xC8E1E6));
 
-    internal bool IsValley { get; private init; }
+    internal CoverScene Scene { get; private init; }
     private static readonly CoverColors Valley = Dusk with
     {
-        IsValley = true, Text = Rgb(0xE3F0FA), Warning = Rgb(0xFFDA8D)
+        Scene = CoverScene.Valley, Text = Rgb(0xE3F0FA), Warning = Rgb(0xFFDA8D)
     };
+    private static readonly CoverColors Sea = Valley with { Scene = CoverScene.PaperTide };
 
-    internal static CoverColors For(ResolvedTheme theme, bool usingDefault, bool valley = false) =>
-        usingDefault && valley ? Valley : usingDefault && theme == ResolvedTheme.Light ? Dawn : Dusk;
+    internal static CoverColors For(ResolvedTheme theme, bool usingDefault, CoverScene scene = CoverScene.Default) =>
+        !usingDefault ? Dusk : scene switch
+        {
+            CoverScene.Valley => Valley,
+            CoverScene.PaperTide => Sea,
+            _ => theme == ResolvedTheme.Light ? Dawn : Dusk
+        };
 
     internal Color Gauge(int percent) => percent switch
     {

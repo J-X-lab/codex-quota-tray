@@ -14,9 +14,10 @@ internal sealed class BackgroundPreviewPanel : Control
     internal ResolvedTheme Theme { get; set; }
     internal bool UsingDefault { get; private set; }
     internal bool Classic { get; init; }
-    internal bool Valley { get; init; }
+    internal CoverScene Scene { get; set; }
     internal bool Dual { get; init; }
     internal QuotaStyle QuotaStyle { get; init; }
+    internal bool ShowTextShadow { get; set; } = true;
     private CoverCrop Frame => CoverCrop.Fit(ClientRectangle, Dual);
     private bool Editable => !Classic && Image != null;
 
@@ -165,7 +166,7 @@ internal sealed class BackgroundPreviewPanel : Control
         if (!Classic)
         {
             DashboardRenderer.DrawCoverPreview(e.Graphics, ClientRectangle, Theme, Image, OverlayPercent, Dual,
-                Placement, UsingDefault, Valley, QuotaStyle);
+                Placement, UsingDefault, Scene, QuotaStyle, ShowTextShadow);
             if (Focused && ShowFocusCues && Editable)
                 ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -1, -1));
             return;
