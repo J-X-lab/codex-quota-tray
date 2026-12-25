@@ -11,6 +11,7 @@ public sealed record QuotaHistoryTrend(
 public static class QuotaHistoryTrends
 {
     private const int SameCycleCorrectionPoints = 2;
+    private static readonly TimeSpan ZeroRecoveryWindow = TimeSpan.FromMinutes(3);
 
     public static QuotaHistoryTrend Create(IReadOnlyList<QuotaHistorySample> samples, int maxPoints = 640)
     {
@@ -47,6 +48,15 @@ public static class QuotaHistoryTrends
             return new QuotaHistoryTrend([], null, 0, 0);
         }
 
+        // Apply the same correction to the baseline, totals, reset markers and sampled chart.
+        var sampleCount = count;
+        if (WithoutIsolatedZeros(series, start, count) is { } corrected)
+        {
+            series = corrected;
+            start = 0;
+            count = corrected.Count;
+        }
+
         var resets = 0;
         var used = 0d;
         var previous = series[start];
@@ -71,7 +81,46 @@ public static class QuotaHistoryTrends
         var points = count <= maxPoints
             ? CopyRange(series, start, count)
             : Reduce(series, start, count, maxPoints, resets, pinnedUtcTicks);
-        return new QuotaHistoryTrend(Array.AsReadOnly(points), used, count, resets);
+        return new QuotaHistoryTrend(Array.AsReadOnly(points), used, sampleCount, resets);
+    }
+
+    private static List<QuotaHistorySample>? WithoutIsolatedZeros(
+        IReadOnlyList<QuotaHistorySample> series, int start, int count)
+    {
+        // A lone zero in a steady run can make the return to the old value look like
+        // a whole new cycle. Look behind the range for context, never beyond its end.
+        var end = start + count;
+        List<QuotaHistorySample>? result = null;
+        for (var i = start; i < end; i++)
+        {
+            var sample = series[i];
+            if (sample.UsedPercent == 0 && i > 0 && i + 1 < end && IsIsolatedZero(i))
+            {
+                if (result == null)
+                {
+                    result = new(count - 1);
+                    for (var j = start; j < i; j++) result.Add(series[j]);
+                }
+                continue;
+            }
+            result?.Add(sample);
+        }
+        return result;
+
+        bool IsIsolatedZero(int index)
+        {
+            var before = series[index - 1];
+            var after = series[index + 1];
+            if (before.UsedPercent == 0 || before.UsedPercent != after.UsedPercent ||
+                after.ObservedAt - before.ObservedAt > ZeroRecoveryWindow ||
+                before.ResetsAt != series[index].ResetsAt || before.ResetsAt != after.ResetsAt ||
+                before.ResetsAt <= after.ObservedAt)
+                return false;
+
+            // Require a third matching reading on either side of the dip.
+            return index >= 2 && series[index - 2].UsedPercent == before.UsedPercent ||
+                index + 2 < end && series[index + 2].UsedPercent == after.UsedPercent;
+        }
     }
 
     private static bool IsNormalized(IReadOnlyList<QuotaHistorySample> samples)

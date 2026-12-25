@@ -16,7 +16,7 @@ public class DashboardRenderTests
     [InlineData(7, true, 2f)]
     [InlineData(30, false, .8f)]
     [InlineData(30, true, 1.5f)]
-    public void SubpixelReboundDoesNotCoverResetGuideWithGreenInk(int days, bool dark, float scale)
+    public void IsolatedZeroLeavesOneResetGuideAndOneCycleOfUsage(int days, bool dark, float scale)
     {
         var start = Now.AddDays(-days);
         var mid = start.AddDays(days / 2d);
@@ -40,8 +40,10 @@ public class DashboardRenderTests
                 var color = image.GetPixel(x + dx, y);
                 Assert.True(color.G - color.R < 80);
             }
-        Assert.Equal(2, state.Resets);
-        Assert.Equal(95, state.QuotaPlot.Points[3].Value);
+        Assert.Equal(1, state.Resets);
+        Assert.Equal(37d, state.QuotaPlot.RangeUsage);
+        var reset = Assert.Single(state.QuotaPlot.Points, p => p.BreakBefore);
+        Assert.Equal(mid.AddMinutes(5).UtcTicks, reset.Key);
     }
 
     [Fact]

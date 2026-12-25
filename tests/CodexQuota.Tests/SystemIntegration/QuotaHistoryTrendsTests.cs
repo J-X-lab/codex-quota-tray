@@ -55,6 +55,57 @@ public sealed class QuotaHistoryTrendsTests
     }
 
     [Fact]
+    public void IsolatedZeroBetweenMatchingReadingsDoesNotChargeThePreviousCycleTwice()
+    {
+        var samples = new[]
+        {
+            Point(0, 81), Point(100, 95), Point(101, 95), Point(102, 0),
+            Point(103, 95), Point(104, 95), Point(105, 95), Point(106, 95),
+            Point(107, 0), Point(108, 0), Point(900, 85)
+        };
+        foreach (var budget in new[] { 2, 4, 640 })
+        {
+            var trend = QuotaHistoryTrends.FromRange(samples, 0, samples.Length, budget, samples[3].ObservedAt.UtcTicks);
+            Assert.Equal(95 - 81 + 85d, trend.UsagePercent);
+            Assert.Equal(1, trend.ResetCount);
+            Assert.Equal(samples.Length, trend.SampleCount);
+            Assert.DoesNotContain(samples[3], trend.Points);
+            if (budget >= 4) Assert.Contains(samples[8], trend.Points);
+        }
+
+        // Context just before the left edge can identify a bad baseline, but cannot add usage.
+        var tail = QuotaHistoryTrends.FromRange(samples, 3, samples.Length - 3, 640);
+        Assert.Equal(85d, tail.UsagePercent);
+        Assert.Equal(samples[4], tail.Points[0]);
+        Assert.Equal(0, samples[3].UsedPercent);
+        var beforeRecovery = QuotaHistoryTrends.FromRange(samples, 0, 4, 640);
+        Assert.Equal(samples[3], beforeRecovery.Points[^1]);
+        Assert.Equal(1, beforeRecovery.ResetCount);
+    }
+
+    [Fact]
+    public void MatchingPercentagesDoNotHideConfirmedResetsOrLongGaps()
+    {
+        var rollover = QuotaHistoryTrends.Create([
+            Point(0, 81, 3), Point(1, 95, 3), Point(2, 95, 3), Point(3, 0, 303),
+            Point(4, 95, 303), Point(5, 95, 303), Point(303, 0, 603), Point(400, 85, 603)
+        ]);
+        var gap = QuotaHistoryTrends.Create([
+            Point(0, 81), Point(1, 95), Point(2, 95), Point(3, 0),
+            Point(100, 95), Point(101, 95), Point(120, 0), Point(200, 85)
+        ]);
+        var sustained = QuotaHistoryTrends.Create([
+            Point(0, 81), Point(1, 95), Point(2, 95), Point(3, 0), Point(4, 0),
+            Point(5, 95), Point(6, 95), Point(7, 0), Point(8, 85)
+        ]);
+        foreach (var trend in new[] { rollover, gap, sustained })
+        {
+            Assert.Equal(2, trend.ResetCount);
+            Assert.Equal(95 - 81 + 95 + 85d, trend.UsagePercent);
+        }
+    }
+
+    [Fact]
     public void SameCycleRoundingCorrections_DoNotAccumulateRecoveryTwice()
     {
         var samples = new[] { 50, 52, 51, 50, 52, 51, 53 }
