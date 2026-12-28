@@ -7,7 +7,8 @@ public enum LocalUsageRange
     Hours24,
     Days7,
     Days30,
-    Today
+    Today,
+    Days90
 }
 
 /// <summary>Device-wide statistics from local rollouts, not an account balance or a billing estimate.</summary>
@@ -19,7 +20,7 @@ public sealed record LocalUsageReport(
     IReadOnlyList<ModelUsage> Models,
     bool IsPartial)
 {
-    internal bool HasDailyBuckets => Range is LocalUsageRange.Days7 or LocalUsageRange.Days30;
+    internal bool HasDailyBuckets => Range is LocalUsageRange.Days7 or LocalUsageRange.Days30 or LocalUsageRange.Days90;
 
     // Keep the original model series so clicking a row can still show its full timeline.
     internal LocalUsageDay ForDay(int index) => new(index, Buckets[index], Models
@@ -53,10 +54,17 @@ public readonly record struct TokenTotals(
     long Total,
     int Responses)
 {
-    public double? CacheHitPercent => Input > 0 ? 100d * CachedInput / Input : null;
+    // Some providers omit these breakdowns. Keep track of availability through every aggregate.
+    internal bool MissingReasoning { get; init; }
+    internal bool MissingCache { get; init; }
+    public double? CacheHitPercent => Input > 0 && !MissingCache ? 100d * CachedInput / Input : null;
 
     internal static TokenTotals Sum(TokenTotals left, TokenTotals right) =>
         new(left.Input + right.Input, left.CachedInput + right.CachedInput,
             left.Output + right.Output, left.Reasoning + right.Reasoning,
-            left.Total + right.Total, left.Responses + right.Responses);
+            left.Total + right.Total, left.Responses + right.Responses)
+        {
+            MissingReasoning = left.MissingReasoning || right.MissingReasoning,
+            MissingCache = left.MissingCache || right.MissingCache
+        };
 }

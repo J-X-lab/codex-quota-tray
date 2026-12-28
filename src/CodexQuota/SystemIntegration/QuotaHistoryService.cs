@@ -6,18 +6,23 @@ public sealed class QuotaHistoryService
 {
     private static readonly TimeSpan Retention = TimeSpan.FromDays(30);
     private readonly TimeProvider _timeProvider;
-    private readonly QuotaHistoryJournal _journal;
+    private readonly QuotaHistoryJournal? _journal;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<(QuotaHistoryIndex.Slice Slice, int Budget), QuotaHistoryTrend> _views = [];
     private QuotaHistoryIndex _index = new();
     private DateOnly _lastCleanupDate;
     private bool _loaded;
 
-    public QuotaHistoryService(string filePath, TimeProvider timeProvider)
+    // Without a confirmed identity, keep samples in this process only.
+    internal QuotaHistoryService(TimeProvider timeProvider)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ArgumentNullException.ThrowIfNull(timeProvider);
         _timeProvider = timeProvider;
+    }
+
+    public QuotaHistoryService(string filePath, TimeProvider timeProvider) : this(timeProvider)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         _journal = new QuotaHistoryJournal(Path.GetFullPath(filePath));
     }
 
@@ -121,6 +126,7 @@ public sealed class QuotaHistoryService
 
     private void EnsureLoaded()
     {
+        if (_journal == null) return;
         if (_journal.ReloadRequested)
         {
             InvalidateIndex();
@@ -159,7 +165,7 @@ public sealed class QuotaHistoryService
             return;
         }
 
-        if (_loaded && _journal.HasChanged())
+        if (_loaded && _journal?.HasChanged() == true)
         {
             // An externally restored or deleted file is authoritative. Do not
             // merge the old in-memory history back over the user's replacement.
@@ -211,7 +217,7 @@ public sealed class QuotaHistoryService
         {
             _views.Clear();
         }
-        if (_loaded && (updates.Count > 0 || expired || _journal.PendingRewrite))
+        if (_journal != null && _loaded && (updates.Count > 0 || expired || _journal.PendingRewrite))
         {
             _journal.Save(updates, _index, expired);
         }

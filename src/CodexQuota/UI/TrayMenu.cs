@@ -1,4 +1,5 @@
 using System.Security;
+using CodexQuota.Antigravity;
 using CodexQuota.SystemIntegration;
 using CodexQuota.UI.Dashboard;
 
@@ -14,6 +15,8 @@ public sealed partial class TrayApplicationContext
     private readonly ToolStripSeparator _classicDivider = new();
     private readonly ToolStripMenuItem _loginMenuItem = new("账号登录…");
     private readonly ToolStripMenuItem _updateMenuItem = new("检查更新…");
+    private readonly ToolStripMenuItem _agyConfiguration = new("复制 agy 状态栏配置");
+    private readonly ToolStripMenuItem _showCredits = new("显示 AI 积分");
     private readonly ToolStripMenuItem _exitMenuItem = new("退出");
     private readonly ToolStripMenuItem _windows = new("额度窗口");
     private readonly ToolStripMenuItem _quotaStyles = new("额度样式");
@@ -59,6 +62,16 @@ public sealed partial class TrayApplicationContext
         _updateMenuItem.Click += (_, _) => UpdateFromGitHub(fromSource: false);
         settings.DropDownItems.Add(_updateMenuItem);
         settings.DropDownItems.Add("从 GitHub 源码更新…", null, (_, _) => UpdateFromGitHub(fromSource: true));
+        _checks.Add(_showCredits, () => _settings.ShowGeminiCredits);
+        _showCredits.Click += (_, _) => Change(() =>
+        {
+            _settings.SetShowGeminiCredits(!_settings.ShowGeminiCredits);
+            if (_settings.ShowGeminiCredits) RefreshCredits();
+            else CancelCredits(clear: true);
+        });
+        settings.DropDownItems.Add(_showCredits);
+        _agyConfiguration.Click += (_, _) => CopyAgyConfiguration();
+        settings.DropDownItems.Add(_agyConfiguration);
         _menu.Items.Add(settings);
         if (!_preview)
             Toggle(_menu.Items, "开机自动启动", () => _startupService.IsEnabled,
@@ -67,6 +80,28 @@ public sealed partial class TrayApplicationContext
         _menu.Items.Add(_loginMenuItem);
         _exitMenuItem.Click += (_, _) => ExitThread();
         _menu.Items.Add(_exitMenuItem);
+    }
+
+    private static void CopyAgyConfiguration()
+    {
+        const string title = "Gemini 套餐和额度历史";
+        var config = AntigravityStatusLine.Configuration(Environment.ProcessPath ?? Application.ExecutablePath);
+        if (config == null)
+        {
+            MessageBox.Show("当前程序路径中有命令行特殊字符，请换到简单路径再复制。", title,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        try { Clipboard.SetText(config); }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            MessageBox.Show("剪贴板暂时不可用，请稍后重试。", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        MessageBox.Show("已复制配置。请合并到以下文件，保留原有设置，然后重启 agy。\n\n" +
+            @"%USERPROFILE%\.gemini\antigravity-cli\settings.json" + "\n\n" +
+            "如果已有自定义 statusLine，请勿覆盖。此功能在本机保存账号摘要、套餐、上下文比例和额度采样，不保存邮箱或对话。",
+            title, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void CreateChartMenus()
@@ -96,16 +131,17 @@ public sealed partial class TrayApplicationContext
         items.Add(_quotaRanges);
         foreach (var range in Enum.GetValues<UsageHistoryRange>())
             Toggle(_tokenRanges.DropDownItems, $"{DashText.DayCount(range)} 天",
-                () => _settings.UsageRange == range, () => _settings.SetUsageRange(range));
+                () => _settings.UsageRange == range, () => ChangeUsageRange(range));
         items.Add(_tokenRanges);
     }
 
     private void SyncChartOptions()
     {
-        _charts.Visible = !IsGemini;
         _loginMenuItem.Visible = !IsGemini;
-        var quota = !IsGemini && _settings.ClassicLayout && _settings.ShowQuotaHistory;
-        var tokens = !IsGemini && _settings.ClassicLayout && _settings.ShowUsageHistory;
+        _agyConfiguration.Visible = IsGemini;
+        _showCredits.Visible = IsGemini && !_settings.ClassicLayout;
+        var quota = _settings.ClassicLayout && _settings.ShowQuotaHistory;
+        var tokens = _settings.ClassicLayout && _settings.ShowUsageHistory;
         _windows.Visible = quota && Selection.CanSwitch;
         _quotaRanges.Visible = quota;
         _tokenRanges.Visible = tokens;
@@ -173,7 +209,8 @@ public sealed partial class TrayApplicationContext
 
     private void ApplyChartVisibility()
     {
-        Classic?.ConfigureCharts(!IsGemini && _settings.ShowUsageHistory, !IsGemini && _settings.ShowQuotaHistory);
+        Classic?.ConfigureCharts(_settings.ShowUsageHistory, _settings.ShowQuotaHistory);
+        if (IsGemini) RefreshGeminiDays(force: true);
         if (_settings.ShowQuotaHistory) RefreshTrend();
         else CancelTrend();
     }
@@ -202,7 +239,7 @@ public sealed partial class TrayApplicationContext
                 Change(() => ChangeRange(period));
                 break;
             case >= DashAction.CloudWeek and <= DashAction.CloudQuarter:
-                Change(() => _settings.SetUsageRange((UsageHistoryRange)(action - DashAction.CloudWeek)));
+                Change(() => ChangeUsageRange((UsageHistoryRange)(action - DashAction.CloudWeek)));
                 break;
         }
     }

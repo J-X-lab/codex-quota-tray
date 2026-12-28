@@ -26,6 +26,7 @@ public sealed class AppSettingsService
     public AppThemeMode ThemeMode { get; private set; }
 
     public bool ShowUsageHistory { get; private set; }
+    internal bool ShowGeminiCredits { get; private set; }
     public bool ClassicLayout { get; private set; }
     public CoverScene Scene { get; private set; }
     public bool DynamicCover => Scene != CoverScene.Default;
@@ -48,7 +49,8 @@ public sealed class AppSettingsService
         RefreshInterval = ReadRefreshInterval();
         Provider = ParseEnum(ReadSafely("QuotaProvider"), QuotaProvider.Codex);
         ThemeMode = ParseEnum(ReadSafely("ThemeMode"), AppThemeMode.FollowSystem);
-        ShowUsageHistory = ReadBoolean("ShowUsageHistory", defaultValue: true);
+        ReadChartSettings();
+        ShowGeminiCredits = ReadBoolean("ShowGeminiCredits", defaultValue: false);
         ClassicLayout = ReadBoolean("ClassicLayout", defaultValue: false);
         // Preview 14 and earlier only had an on/off setting for the valley.
         Scene = ReadSafely("CoverScene") is { } scene
@@ -58,12 +60,19 @@ public sealed class AppSettingsService
         ShowTextShadow = ReadBoolean("ShowTextShadow", defaultValue: true);
         // Existing installations prefer their saved picture until a built-in scene is explicitly selected.
         UseCustomCover = ReadBoolean("UseCustomCover", defaultValue: true);
-        UsageRange = ParseEnum(ReadSafely("UsageRange"), UsageHistoryRange.Days30);
-        ShowQuotaHistory = ReadBoolean("ShowQuotaHistory", defaultValue: true);
-        var range = ReadSafely("QuotaRange");
+    }
+
+    private string ChartSetting(string name) => Provider == QuotaProvider.Gemini ? "Gemini" + name : name;
+
+    private void ReadChartSettings()
+    {
+        ShowUsageHistory = ReadBoolean(ChartSetting("ShowUsageHistory"), defaultValue: true);
+        UsageRange = ParseEnum(ReadSafely(ChartSetting("UsageRange")), UsageHistoryRange.Days30);
+        ShowQuotaHistory = ReadBoolean(ChartSetting("ShowQuotaHistory"), defaultValue: true);
+        var range = ReadSafely(ChartSetting("QuotaRange"));
         QuotaRange = string.Equals(range, "Today9To20", StringComparison.OrdinalIgnoreCase)
             ? QuotaHistoryRange.Today : ParseEnum(range, QuotaHistoryRange.Hours24);
-        QuotaWindowMode = ParseEnum(ReadSafely("QuotaWindowMode"), QuotaHistoryWindowMode.FiveHour);
+        QuotaWindowMode = ParseEnum(ReadSafely(ChartSetting("QuotaWindowMode")), QuotaHistoryWindowMode.FiveHour);
     }
 
     public void SetRefreshInterval(TimeSpan value)
@@ -80,6 +89,7 @@ public sealed class AppSettingsService
     {
         WriteEnum("QuotaProvider", value);
         Provider = value;
+        ReadChartSettings();
     }
 
     public void SetThemeMode(AppThemeMode value)
@@ -88,9 +98,15 @@ public sealed class AppSettingsService
         ThemeMode = value;
     }
 
+    internal void SetShowGeminiCredits(bool value)
+    {
+        WriteBoolean("ShowGeminiCredits", value);
+        ShowGeminiCredits = value;
+    }
+
     public void SetShowUsageHistory(bool value)
     {
-        WriteBoolean("ShowUsageHistory", value);
+        WriteBoolean(ChartSetting("ShowUsageHistory"), value);
         ShowUsageHistory = value;
     }
 
@@ -146,25 +162,25 @@ public sealed class AppSettingsService
 
     public void SetUsageRange(UsageHistoryRange value)
     {
-        WriteEnum("UsageRange", value);
+        WriteEnum(ChartSetting("UsageRange"), value);
         UsageRange = value;
     }
 
     public void SetShowQuotaHistory(bool value)
     {
-        WriteBoolean("ShowQuotaHistory", value);
+        WriteBoolean(ChartSetting("ShowQuotaHistory"), value);
         ShowQuotaHistory = value;
     }
 
     public void SetQuotaRange(QuotaHistoryRange value)
     {
-        WriteEnum("QuotaRange", value);
+        WriteEnum(ChartSetting("QuotaRange"), value);
         QuotaRange = value;
     }
 
     public void SetQuotaWindowMode(QuotaHistoryWindowMode value)
     {
-        WriteEnum("QuotaWindowMode", value);
+        WriteEnum(ChartSetting("QuotaWindowMode"), value);
         QuotaWindowMode = value;
     }
 

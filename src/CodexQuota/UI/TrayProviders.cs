@@ -23,6 +23,9 @@ public sealed partial class TrayApplicationContext
     {
         if (_settings.Provider == provider || _shuttingDown) return;
         _settings.SetProvider(provider);
+        CancelGeminiDays(clear: true);
+        CancelCredits(clear: true);
+        _geminiSession = new(TimeProvider.System);
         _providerRun.Cancel();
         _providerRun.Dispose();
         _providerRun = new();
@@ -31,9 +34,10 @@ public sealed partial class TrayApplicationContext
         _signedOut = false;
         _refreshOnSignIn = false;
         _geminiIssue = null;
-        Classic?.ConfigureCharts(!IsGemini && _settings.ShowUsageHistory, !IsGemini && _settings.ShowQuotaHistory);
+        Classic?.ConfigureCharts(_settings.ShowUsageHistory, _settings.ShowQuotaHistory);
         ResetSession();
         StartProvider();
+        if (IsGemini) RefreshGeminiDays();
     }
 
     private void StartProvider()
@@ -75,18 +79,35 @@ public sealed partial class TrayApplicationContext
             if (token.IsCancellationRequested) return;
             if (result.Succeeded)
             {
+                if (!SameCreditsScope(_snapshot, result.Snapshot)) CancelCredits(clear: true);
+                var previousStamp = _snapshot?.AccountStamp;
+                var window = Selection.WindowDurationMinutes;
                 _snapshot = result.Snapshot;
                 _geminiIssue = null;
+                if (previousStamp != _snapshot?.AccountStamp)
+                    _geminiSession = new(TimeProvider.System);
+                if (previousStamp != _snapshot?.AccountStamp || window != Selection.WindowDurationMinutes)
+                    ClearTrend();
+                RecordSnapshot();
             }
             else
             {
                 var issue = (result.Error as GeminiUsageException)?.Issue ?? GeminiIssue.Unavailable;
                 // A transient error may keep this session's last reading. Never show a signed-out user's quota.
-                if (issue != GeminiIssue.Unavailable) _snapshot = null;
+                if (issue != GeminiIssue.Unavailable)
+                {
+                    _snapshot = null;
+                    CancelCredits(clear: true);
+                    _geminiSession = new(TimeProvider.System);
+                    ClearTrend();
+                }
                 if (_snapshot == null && (_geminiIssue == null || issue != GeminiIssue.Unavailable))
                     _geminiIssue = issue;
             }
             ApplyView();
+            if (PanelVisible) RefreshGeminiDays();
+            if (result.Succeeded && PanelVisible)
+                RefreshCredits(force: _manualStatus == ManualRefreshStatus.Refreshing);
         });
     }
 }

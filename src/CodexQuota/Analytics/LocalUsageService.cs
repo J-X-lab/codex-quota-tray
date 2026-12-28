@@ -11,6 +11,7 @@ public sealed class LocalUsageService
     private readonly string? _directory;
     private readonly TimeProvider _clock;
     private readonly ScanLimits _limits;
+    private readonly bool _antigravity;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Dictionary<string, RolloutSnapshot> _cache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -23,11 +24,16 @@ public sealed class LocalUsageService
     {
     }
 
-    internal LocalUsageService(string? directory, TimeProvider clock, ScanLimits limits)
+    internal static LocalUsageService ForAntigravity() => new(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".gemini", "antigravity-cli", "brain"), TimeProvider.System, ScanLimits.Default, antigravity: true);
+
+    internal LocalUsageService(string? directory, TimeProvider clock, ScanLimits limits, bool antigravity = false)
     {
         _directory = directory;
         _clock = clock;
         _limits = limits;
+        _antigravity = antigravity;
     }
 
     public async Task<LocalUsageReport> ReadAsync(
@@ -48,8 +54,8 @@ public sealed class LocalUsageService
     {
         var now = _clock.GetUtcNow();
         var timeline = new UsageTimeline(range, now, _clock.LocalTimeZone);
-        var reader = new RolloutReader();
-        var files = Discover(now.AddDays(-31), token, out var partial);
+        var reader = new RolloutReader(_antigravity);
+        var files = Discover(now.AddDays(_antigravity || range == LocalUsageRange.Days90 ? -91 : -31), token, out var partial);
         var next = new Dictionary<string, RolloutSnapshot>(StringComparer.OrdinalIgnoreCase);
         var available = _limits.MaxRows;
         var attempted = 0;
@@ -128,7 +134,7 @@ public sealed class LocalUsageService
 
             var options = new EnumerationOptions
             {
-                RecurseSubdirectories = true,
+                RecurseSubdirectories = !_antigravity,
                 MaxRecursionDepth = 3,
                 AttributesToSkip = FileAttributes.ReparsePoint,
                 IgnoreInaccessible = false
@@ -143,6 +149,15 @@ public sealed class LocalUsageService
                     break;
                 }
 
+                if (_antigravity)
+                {
+                    if (item is DirectoryInfo folder &&
+                        AntigravityTranscript.Find(folder, ref partial) is { } transcript &&
+                        transcript.LastWriteTimeUtc >= start.UtcDateTime)
+                        candidates.Add(transcript);
+                    continue;
+                }
+
                 if (item is FileInfo file && file.Length > 0 && file.LastWriteTimeUtc >= start.UtcDateTime &&
                     file.Name.StartsWith("rollout-", StringComparison.OrdinalIgnoreCase) &&
                     file.Name.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
@@ -150,6 +165,10 @@ public sealed class LocalUsageService
                     candidates.Add(file);
                 }
             }
+        }
+        catch (IOException e) when (_antigravity && e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // The CLI only creates its transcript directory after the first conversation.
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
             or NotSupportedException or System.Security.SecurityException)

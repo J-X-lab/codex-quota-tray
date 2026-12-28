@@ -59,8 +59,10 @@ internal static partial class DashboardRenderer
         if (s.SelectedDay is { } day) caption = $"{day.Bucket.Start:MM/dd} · {caption}";
         d.Label(caption, 34, y + 10, 193, 17, 12, model == null ? cover.Text : cover.Accent, true);
         d.Label(Amount(totals?.Total), 32, y + 24, 210, 38, 27, cover.Primary, true, latin: true);
-        d.Label(totals is null ? "—" : $"{totals.Value.Responses:N0} 次响应", 228, y + 8, 138, 23, 13, cover.Accent, true, Right);
-        d.Label(data?.IsPartial == true ? "本机多账号 · 部分记录" : "本机全部账号", 218, y + 33, 148, 21,
+        var unit = s.IsGemini ? "次调用" : "次响应";
+        d.Label(totals is null ? "—" : $"{totals.Value.Responses:N0} {unit}", 228, y + 8, 138, 23, 13, cover.Accent, true, Right);
+        var scope = s.IsGemini ? "agy 全部账号" : "本机全部账号";
+        d.Label(data?.IsPartial == true ? "本机多账号 · 部分记录" : scope, 218, y + 33, 148, 21,
             12, data?.IsPartial == true ? cover.Warning : cover.Text, false, Right);
         d.Round(new(27, y + 66, 346, 33), 10, d.C.Panel);
         d.Panel(layout.Stats);
@@ -68,8 +70,9 @@ internal static partial class DashboardRenderer
         Stat(d, 32, top + 8, "输入 Token", Amount(totals?.Input));
         Stat(d, 206, top + 8, "输出 Token", Amount(totals?.Output));
         var cache = totals?.CacheHitPercent;
-        Stat(d, 32, top + 59, cache is null ? "其中缓存" : $"其中缓存 · {cache:0.#}%", Amount(totals?.CachedInput));
-        Stat(d, 206, top + 59, "其中推理", Amount(totals?.Reasoning));
+        Stat(d, 32, top + 59, cache is null ? "其中缓存" : $"其中缓存 · {cache:0.#}%",
+            Amount(totals?.MissingCache == true ? null : totals?.CachedInput));
+        Stat(d, 206, top + 59, "其中推理", Amount(totals?.MissingReasoning == true ? null : totals?.Reasoning));
         Models(d, layout.Models, s);
     }
 
@@ -98,8 +101,10 @@ internal static partial class DashboardRenderer
             var ratio = total > 0 ? (double)amount / total : 0;
             var selected = model.Model == s.SelectedModel?.Model;
             if (selected) d.Round(new(24, y, 352, 28), 7, Color.FromArgb(28, d.C.Token));
-            d.Label(model.Model, 32, y, 152, 26, 13, selected ? d.C.Token : d.C.Text, true, latin: true);
-            d.Track(new(186, y + 11, 68, 5), ratio, d.C.Soft, d.C.Token);
+            var track = s.IsGemini ? 207 : 186;
+            d.Label(model.Model, 32, y, track - 34, 26, s.IsGemini ? 12 : 13,
+                selected ? d.C.Token : d.C.Text, true, latin: true);
+            d.Track(new(track, y + 11, 254 - track, 5), ratio, d.C.Soft, d.C.Token);
             d.Label(DashText.Compact(amount), 257, y, 66, 26, 12, d.C.Text, false, Right, true);
             var share = s.SelectedDay == null ? $"{ratio * 100:0}%" : $"{ratio * 100:0.#}%";
             d.Label(share, 324, y, 43, 26, 13, d.C.Primary, true, Right, true);

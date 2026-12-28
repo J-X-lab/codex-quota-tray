@@ -23,7 +23,13 @@ internal sealed record DashboardState
     internal static DashboardState Initial => new();
     internal QuotaProvider Provider { get; init; }
     internal bool IsGemini => Provider == QuotaProvider.Gemini;
+    internal bool IsGeminiDevice => IsGemini && Page == DashPage.Device;
+    internal bool QuotaVisible => ShowQuota && (!IsGemini || Snapshot != null);
+    internal bool Busy => IsGeminiDevice ? DeviceState == LoadState.Loading : Refreshing;
     internal GeminiIssue? GeminiIssue { get; init; }
+    internal GeminiCredits? Credits { get; init; }
+    internal LoadState CreditsState { get; init; }
+    internal bool ShowGeminiCredits => IsGemini && Snapshot != null && CreditsState != LoadState.Idle;
     internal DateTimeOffset Now { get; init; } = DateTimeOffset.Now;
     internal QuotaSnapshot? Snapshot { get; init; }
     internal QuotaStyle QuotaStyle { get; init; } = QuotaStyle.AnimatedRing;
@@ -45,7 +51,9 @@ internal sealed record DashboardState
     internal LocalUsageDay? SelectedDay { get; private init; }
     internal ModelUsage? SelectedModel { get; init; }
     internal int ModelOffset { get; init; }
-    internal AccountUsageSummary? Summary { get; init; }
+    internal AccountUsageHistory? DailySource { get; private init; }
+    internal AccountUsageSummary? Summary => IsGemini ? null : DailySource?.Summary;
+    internal bool LocalDaysPartial { get; init; }
     internal CloudReport Cloud { get; init; } = CloudReport.Create(null, UsageHistoryRange.Days30);
     internal bool CloudPending { get; init; }
     internal bool CloudUnavailable { get; init; }
@@ -59,7 +67,10 @@ internal sealed record DashboardState
     internal bool HasVoucher => Snapshot?.Benefits is { ResetCount: > 0 } info &&
         (info.NextResetExpiry is null || info.NextResetExpiry > Now);
     internal bool ExpiredBatch => Snapshot?.Benefits is { ResetCount: > 1, NextResetExpiry: { } expiry } && expiry <= Now;
-    internal bool HasExtras => ExpiredBatch || HasVoucher || Snapshot?.Benefits?.CreditBalance > 0;
+    internal SessionContext? RecentContext => IsGemini && Snapshot?.Context is { } context &&
+        context.ObservedAt <= Now && Now - context.ObservedAt <= AntigravityStatusLine.MaxAge ? context : null;
+    internal bool HasExtras => ExpiredBatch || HasVoucher || Snapshot?.Benefits?.CreditBalance > 0 ||
+        RecentContext != null || ShowGeminiCredits;
     internal IReadOnlyList<ModelUsage> ModelRows => SelectedDay?.Models ?? Device?.Models ?? [];
     internal bool ShowModelPages => ModelRows.Count > 3;
     internal TokenTotals? LocalTotals => SelectedDay?.Bucket.Totals ??
@@ -81,7 +92,7 @@ internal sealed record DashboardState
         return this with
         {
             CloudRange = range,
-            Summary = history?.Summary,
+            DailySource = history,
             Cloud = cloud,
             CloudPlot = PlotSeries.Daily(cloud)
         };

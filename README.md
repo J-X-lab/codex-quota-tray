@@ -4,7 +4,7 @@
 
 ## 试用 v2.0
 
-从 [Preview 16 发布页](https://github.com/J-X-lab/codex-quota-tray/releases/tag/v2.0.0-preview.16) 下载 `CodexQuota-net8-x64.exe`，需要 x64 .NET 8 Windows Desktop Runtime。从旧版托盘菜单选择“退出”，再运行新文件。程序保持单实例，重复启动只会唤起已有实例。试用版沿用原设置、账号登录和额度采样，不修改开机启动项。
+从 [Preview 17 发布页](https://github.com/J-X-lab/codex-quota-tray/releases/tag/v2.0.0-preview.17) 下载 `CodexQuota-net8-x64.exe`，需要 x64 .NET 8 Windows Desktop Runtime。从旧版托盘菜单选择“退出”，再运行新文件。程序保持单实例，重复启动只会唤起已有实例。试用版沿用原设置、账号登录和额度采样，不修改开机启动项。
 
 默认使用 Codex。只用 Codex 的用户无需安装其他工具。要查看 Gemini 编程额度，请参阅[切换 Codex 和 Gemini](#切换-codex-和-gemini)。
 
@@ -33,8 +33,8 @@
 - 手动刷新会在详情卡中显示“正在刷新…”，随后显示成功或失败结果 3 秒。
 - 正式版首次运行默认启用开机自动启动，可从右键菜单关闭；预览构建不操作该项。
 - Codex 只显示主额度，不显示 Spark。Gemini 只显示 Antigravity 的 Gemini 模型组。
-- Plus 用户同时适配 5 小时和周额度：托盘及主卡跟随 5 小时额度，下方显示周额度摘要；Pro 用户只有周额度时保持单窗口布局。
-- 双窗口账号可在图表顶部切换 5 小时和周额度曲线，选择会持久化；Pro 用户固定显示周额度曲线。曲线选择不会改变托盘图标或主卡额度。
+- 账号同时提供 5 小时和周额度时，托盘及主卡跟随 5 小时额度，下方显示周额度摘要。只有周额度时保持单窗口布局。
+- 双窗口账号可在图表顶部切换 5 小时和周额度曲线。曲线选择会保存，不改变托盘图标或主卡额度。
 - 单实例运行；再次启动会唤起现有程序的详情卡。
 - 详情卡弹出时使用短暂淡入和轻微上移动画，隐藏仍立即完成。
 - 默认情况下，新版顶部封面随主题切换。白天显示“晨光山景”，夜间显示“落日山景”。选择“跟随系统”时随 Windows 应用主题自动切换，图表和页脚保持纯色。升级时保留已有的自选图片。两种布局共享图片副本，明暗设置分开保存。经典布局没有自选图时使用纯色背景。
@@ -54,14 +54,35 @@ Codex 额度通过本机 `codex app-server` 的 `account/rateLimits/read` 读取
 Gemini 模式需要 [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 1.5.22 或更高版本。在终端运行 `agy` 登录 Google 账号，再用 `agy usage` 查看账号状态。旧版可运行 `agy update`。如果出现账号验证提示，请按终端中的链接完成验证，再回到面板刷新。仅配置 Gemini API Key 时无法查询订阅额度。
 
 - 程序调用 `agy usage --json` 查询 Antigravity 编程额度。只有周额度时直接显示周额度。若还有 5 小时额度，托盘和主卡显示 5 小时额度，下方显示周额度。重置时间按本机时区展示。各套餐的额度规则见 [Google 官方说明](https://antigravity.google/docs/plans/)。
-- Gemini 模式不读取 Codex 账号统计和本机会话，不写入 Codex 额度历史。切回 Codex 后恢复原有图表设置。未获取额度时显示 `--`。
+- 未获取额度时显示 `--`，不会影响本机分析。两种服务分别保存图表开关、时间范围和额度窗口。Gemini 模式不读取 Codex 的账号统计、会话和历史文件。
+
+### Gemini 用量分析
+
+从 Preview 17 起，右键托盘图标选择 **额度来源 → Gemini**，即可在默认布局中切换「额度概览」和「本机分析」。
+
+- **额度概览**（Ctrl+1）显示额度曲线和 7、30、90 天的本机 Token 日用量。额度按刷新时的实际读数采样，无法补回程序启动前的额度曲线。有两个窗口时分别采样。经典布局也能显示这两张图。
+- **本机分析**（Ctrl+2）支持今日、近 1/6/24 小时、7 天和 30 天。查看多天时点选日期，顶部总量、调用次数、输入输出和模型占比会随之变化。再点模型可筛选。此页按 F5 只重读本机记录，账号待验证时也能用。
+- **本机统计范围**涵盖本机 agy 日志中有记录的所有账号及模型，包含有用量的上下文压缩步骤。日统计从北京时间 00:00 起算，计至今天。输入包含新输入和缓存读写，推理计入输出。缺少缓存或推理明细时，对应分项显示 `—`。本机数据无法代表跨设备账号用量或换算成订阅余额。
+
+只在相关页面可见时读取 [agy 会话记录](https://antigravity.google/docs/hooks/)。目录为 `%USERPROFILE%\.gemini\antigravity-cli\brain\<会话 ID>\.system_generated\logs\`。每个会话优先使用 `transcript.jsonl`，缺失或为空时改读 `transcript_full.jsonl`。程序仅在内存中汇总用量，不上传日志，不保存提示词、回复或工具参数。记录缺失、损坏或超出扫描上限时，结果可能不完整。没有可用记录时显示空状态。
+
+#### 可选的积分、套餐和跨次运行历史
+
+- 在 Gemini 的默认布局中，右键托盘，打开 **设置 → 显示 AI 积分**。默认关闭。开启后，取得额度且概览可见时才会运行只读的 [`/credits` 命令](https://antigravity.google/docs/cli/commands/credits/)，查询余额和返回的套餐名。结果缓存 15 分钟，手动刷新概览可提前更新。不会开启积分抵扣或购买积分。
+- 默认情况下，未识别账号的额度采样只保留在内存中。退出程序、切换服务或需要重新登录时清除。需要按账号保留历史、显示套餐和最近会话的上下文使用比例时，可接入 [agy 状态栏](https://antigravity.google/docs/cli/statusline/)。
+
+1. 将 EXE 放在准备长期使用的位置。选择 **额度来源 → Gemini**，再选 **设置 → 复制 agy 状态栏配置**。
+2. 将复制内容中的 `statusLine` 合并到 `%USERPROFILE%\.gemini\antigravity-cli\settings.json`。文件不存在时可直接粘贴完整 JSON。已有自定义 `statusLine` 时请保留原配置，避免覆盖。托盘不会自行修改此文件。
+3. 重新启动 agy，打开会话后刷新概览。配置保留内置状态栏。移动 EXE 后请重新复制配置。移除此配置可停用接入。
+
+状态栏助手只在本机记录账号摘要、套餐、额度窗口、上下文比例和时间。仅当最近 15 分钟内的有效窗口重置时间、剩余百分比与当前额度查询吻合时，程序才使用这些信息，按账号摘要将采样写入 `%LocalAppData%\CodexQuota\gemini-quota-history.jsonl`。套餐以实际返回的字段为准，缺失时不推断。
 
 ## 使用
 
 已有 v1.1 框架依赖版时，直接运行 `CodexQuota-net8-x64-v1.1.exe`。从 GitHub 克隆的仓库只包含源码、文档、测试和脚本，请先按下方[开发与发布](#开发与发布)的说明构建。
 
 - 左键托盘图标：显示或隐藏额度详情。
-- 点面板的刷新按钮，或按 F5 / Ctrl+R 手动读取最新额度。
+- 点面板的刷新按钮，或按 F5 / Ctrl+R 手动刷新。Gemini 的本机分析页只更新本机用量。
 - 右键托盘图标 → `刷新间隔`：选择自动刷新周期。
 - 右键 → `外观` 可切换主题、选择动态场景、设置背景图或切换经典布局。
 - 在默认布局下，右键托盘图标，打开 **外观 → 额度样式**。动效圆环（默认）的流光逆时针移动，原版圆环保持静止。水位数字里的波纹持续轻轻起伏，水面平均高度随剩余额度升降。切换立即生效，下次启动沿用所选样式。
@@ -85,15 +106,15 @@ Gemini 模式需要 [Antigravity CLI](https://antigravity.google/docs/cli/comman
 
 ### 为其他用户准备发布包
 
-运行 `scripts\package-release.ps1` 会在 `artifacts\releases\v2.0.0-preview.16\` 生成本地构建文件，不会上传文件或覆盖已有发布目录。对外发布只需上传 `CodexQuota-net8-x64.exe`。后续发布请递增版本号。
+运行 `scripts\package-release.ps1` 会在 `artifacts\releases\v2.0.0-preview.17\` 生成本地构建文件，不会上传文件或覆盖已有发布目录。对外发布只需上传 `CodexQuota-net8-x64.exe`。后续发布请递增版本号。
 
 公开下载默认使用源码仓库。若源码仓库为私有，可另建一个仅放 EXE 的公开仓库，给用户分发的第一版和后续版本都指定相同的 `-ReleaseRepository`。例如下面的命令中需将 `OWNER/PUBLIC-REPO` 替换为你控制的公开仓库。
 
 ```powershell
-.\scripts\package-release.ps1 -Version 2.0.0-preview.16 -ReleaseRepository OWNER/PUBLIC-REPO
+.\scripts\package-release.ps1 -Version 2.0.0-preview.17 -ReleaseRepository OWNER/PUBLIC-REPO
 ```
 
-在该仓库创建同版本 GitHub Release，标签使用 `v2.0.0-preview.16` 并勾选预发布，正式版使用如 `v2.0.1` 的标签并取消预发布。上传时保留附件原文件名。已分发的程序只查询构建时指定的下载仓库。公开仓库只需提供成品，无需公开源码或分发访问令牌。
+在该仓库创建同版本 GitHub Release，标签使用 `v2.0.0-preview.17` 并勾选预发布，正式版使用如 `v2.0.1` 的标签并取消预发布。上传时保留附件原文件名。已分发的程序只查询构建时指定的下载仓库。公开仓库只需提供成品，无需公开源码或分发访问令牌。
 
 ### 调整顶部封面
 

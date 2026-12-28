@@ -20,7 +20,7 @@ internal sealed class UsageTimeline
     public UsageTimeline(LocalUsageRange range, DateTimeOffset now, TimeZoneInfo zone)
     {
         _range = range;
-        _zone = range is LocalUsageRange.Today or LocalUsageRange.Days7 or LocalUsageRange.Days30
+        _zone = range is LocalUsageRange.Today or LocalUsageRange.Days7 or LocalUsageRange.Days30 or LocalUsageRange.Days90
             ? BeijingTime.Zone : zone;
         _now = TimeZoneInfo.ConvertTime(now, _zone);
         _starts = range switch
@@ -31,6 +31,7 @@ internal sealed class UsageTimeline
             LocalUsageRange.Today => Today(),
             LocalUsageRange.Days7 => Calendar(7),
             LocalUsageRange.Days30 => Calendar(30),
+            LocalUsageRange.Days90 => Calendar(90),
             _ => throw new ArgumentOutOfRangeException(nameof(range))
         };
         _buckets = new TokenTotals[_starts.Length];

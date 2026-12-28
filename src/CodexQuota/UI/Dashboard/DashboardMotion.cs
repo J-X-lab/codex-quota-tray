@@ -89,7 +89,7 @@ internal sealed partial class DashboardForm
     {
         if (!Visible || IsDisposed || Disposing) return;
         var delay = _opening || _outgoing != null ? 15 :
-            _animate && State.Refreshing ? 33 : Flying ? 50 : int.MaxValue;
+            _animate && State.Busy ? 33 : Flying ? 50 : int.MaxValue;
         if (_animate && SeaOverview) delay = Math.Min(delay, PaperTideScene.FrameMs);
         if (_animate && _outgoing == null && State.Page == DashPage.Overview && State.Snapshot is { } quota)
         {
@@ -155,7 +155,7 @@ internal sealed partial class DashboardForm
                 EndTransition();
             Invalidate();
         }
-        if (State.Refreshing) Invalidate(ToClient(LayoutMap.Footer));
+        if (State.Busy) Invalidate(ToClient(LayoutMap.Footer));
         if (_animate && SeaOverview && _outgoing == null)
             Invalidate(ToClient(LayoutMap.Hero));
         if (_flight.IsRunning)
@@ -277,7 +277,8 @@ internal sealed partial class DashboardForm
         });
         try
         {
-            var report = await _read(range, request.Token);
+            var read = State.IsGemini ? _readGemini : _read;
+            var report = await read(range, request.Token);
             if (generation == _deviceGeneration && report.Range == range)
                 Update(s => s.WithLocal(report));
         }

@@ -1,3 +1,4 @@
+using CodexQuota.Antigravity;
 using CodexQuota.Codex;
 using CodexQuota.Domain;
 using CodexQuota.Refresh;
@@ -11,6 +12,12 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is [AntigravityStatusLine.Switch])
+        {
+            AntigravityStatusLine.Capture(Console.OpenStandardInput(), new RegistryAppSettingsStore(), DateTimeOffset.UtcNow);
+            return;
+        }
+
         if (args is [UpdateInstaller.Switch, ..])
         {
             Environment.ExitCode = UpdateInstaller.RunHelper(args);
@@ -63,7 +70,8 @@ internal static class Program
                 appSettingsService,
                 client,
                 client,
-                quotaHistoryService);
+                quotaHistoryService,
+                new QuotaHistoryService(Path.Combine(settingsDirectory, "gemini-quota-history.jsonl"), TimeProvider.System));
             instance.Activated += (_, _) => context.ShowDetails();
             if (args is [UpdateInstaller.Updated]) context.NotifyUpdated();
 

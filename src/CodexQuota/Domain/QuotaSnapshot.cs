@@ -9,6 +9,9 @@ public sealed record QuotaSnapshot(
     QuotaWindowSnapshot? SecondaryWindow = null,
     QuotaBenefits? Benefits = null)
 {
-    // In-memory only. This is distinct from the legacy history key returned by account/read.
+    // Provider-specific, opaque identifier. Distinct from Codex's legacy account/read history key.
     internal string? AccountStamp { get; init; }
+    internal SessionContext? Context { get; init; }
 }
+
+internal sealed record SessionContext(DateTimeOffset ObservedAt, int UsedPercent);

@@ -64,6 +64,7 @@ public sealed class AntigravityUsageTests
     [InlineData("")]
     [InlineData("""{"id":"gemini-weekly","remaining_fraction":null}""")]
     [InlineData("""{"id":"gemini-5h","remaining_count":12}""")]
+    [InlineData("""{"id":"gemini-5h","disabled":true,"remaining_fraction":0.78}""")]
     [InlineData("""{"id":"3p-5h","window":"5h","remaining_fraction":0.5}""")]
     [InlineData("""{"id":"gemini-weekly","remaining_fraction":"NaN"}""")]
     public void MissingQuotaOrUnrelatedPoolsNeverLookLikeZero(string buckets)
@@ -91,6 +92,29 @@ public sealed class AntigravityUsageTests
         Assert.Equal(GeminiIssue.Unavailable, AntigravityUsage.Classify("Eligibility check failed: Post: EOF"));
         Assert.Equal(GeminiIssue.ApiKey, AntigravityUsage.Classify("Unavailable with a Gemini API key"));
         Assert.Equal(GeminiIssue.OldCli, AntigravityUsage.Classify("unknown subcommand: usage"));
+    }
+
+    [Fact]
+    public void CreditsRequireTheExactReadOnlySlashCommandAndRecognizeRealZero()
+    {
+        var start = AntigravityQuotaSource.Command(@"C:\Tools\agy.exe", credits: true);
+        Assert.Equal(["-p", "/credits", "--output-format", "json"], start.ArgumentList);
+        Assert.False(start.UseShellExecute);
+        Assert.True(start.CreateNoWindow);
+        const string sample = """
+            {"status":"SUCCESS","command":{"name":"credits","data":{
+            "plan_name":"Google AI Ultra","remaining_credits":12000,"upgrade_uri":"https://example.org/private"}}}
+            """;
+        Assert.Equal(new GeminiCredits(12000, "Ultra"), AntigravityUsage.ParseCredits(sample));
+        Assert.Equal(new GeminiCredits(0, null), AntigravityUsage.ParseCredits(
+            sample.Replace("12000", "0").Replace("Google AI Ultra", "other")));
+        Assert.Null(AntigravityUsage.ParseCredits(sample.Replace("credits\"", "usage\"")));
+        Assert.Null(AntigravityUsage.ParseCredits(sample.Replace("12000", "-1")));
+        Assert.Null(AntigravityUsage.ParseCredits(sample.Replace("remaining_credits", "remaining_amount")));
+        Assert.Null(AntigravityUsage.ParseCredits(sample.Replace("SUCCESS", "FAILURE")));
+        Assert.Null(AntigravityUsage.ParseCredits(""));
+        Assert.True(AntigravityUsage.CreditsUnsupported("No credit information is available for this account."));
+        Assert.False(AntigravityUsage.CreditsUnsupported("network error"));
     }
 
     [Fact]

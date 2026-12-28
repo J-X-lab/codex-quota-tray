@@ -62,7 +62,7 @@ internal static partial class DashboardRenderer
     {
         foreach (var t in layout.Targets)
         {
-            if (t.Action == DashAction.Refresh && s.Refreshing)
+            if (t.Action == DashAction.Refresh && s.Busy)
                 DrawButton(d, t, s, false, angle);
             if (t.Action != hover && t.Action != focus) continue;
             var rect = Rectangle.Inflate(t.Bounds, -1, -1);

@@ -90,6 +90,33 @@ public sealed class AppSettingsServiceTests
     }
 
     [Fact]
+    public void GeminiChartPreferencesAreIndependentOfTheOriginalCodexKeys()
+    {
+        var store = new FakeStore();
+        var settings = new AppSettingsService(store);
+        settings.SetShowUsageHistory(false);
+        settings.SetQuotaRange(QuotaHistoryRange.Today);
+        settings.SetProvider(QuotaProvider.Gemini);
+        Assert.True(settings.ShowUsageHistory);
+        Assert.Equal(QuotaHistoryRange.Hours24, settings.QuotaRange);
+        settings.SetUsageRange(UsageHistoryRange.Days7);
+        settings.SetQuotaWindowMode(QuotaHistoryWindowMode.Weekly);
+        settings.SetShowQuotaHistory(false);
+        settings.SetProvider(QuotaProvider.Codex);
+        Assert.True(settings.ShowQuotaHistory);
+        Assert.False(settings.ShowUsageHistory);
+        Assert.Equal(QuotaHistoryRange.Today, settings.QuotaRange);
+        Assert.Equal(UsageHistoryRange.Days30, settings.UsageRange);
+        Assert.Equal(QuotaHistoryWindowMode.FiveHour, settings.QuotaWindowMode);
+        var restarted = new AppSettingsService(store);
+        restarted.SetProvider(QuotaProvider.Gemini);
+        Assert.False(restarted.ShowQuotaHistory);
+        Assert.True(restarted.ShowUsageHistory);
+        Assert.Equal(UsageHistoryRange.Days7, restarted.UsageRange);
+        Assert.Equal(QuotaHistoryWindowMode.Weekly, restarted.QuotaWindowMode);
+    }
+
+    [Fact]
     public void Constructor_ReadsPreviousWorkHoursAsTodayWithoutRewritingSettings()
     {
         var store = new FakeStore { Values = { ["QuotaRange"] = "Today9To20" } };

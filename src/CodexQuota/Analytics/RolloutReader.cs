@@ -25,7 +25,7 @@ internal sealed record RolloutSnapshot(
 }
 
 // A rewritten rollout may share both the metadata prefix and the cumulative totals
-// suffix. Check the complete last response row (bounded to 16 KiB) before appending.
+// suffix. Check the complete last response row before appending.
 internal readonly record struct RolloutProbe(long Start, int Length, Guid Fingerprint)
 {
     public static RolloutProbe Create(long position, ReadOnlySpan<byte> row)
@@ -37,11 +37,12 @@ internal readonly record struct RolloutProbe(long Start, int Length, Guid Finger
 }
 
 /// <summary>Scans bytes without decoding the chat stream. No raw lines or identifiers enter the cache.</summary>
-internal sealed class RolloutReader
+internal sealed class RolloutReader(bool antigravity = false)
 {
-    private const int MaxLineLength = 16 * 1024;
+    private const int InitialLineLength = 16 * 1024;
+    private readonly int _maxLineLength = antigravity ? 1024 * 1024 : InitialLineLength;
     private readonly byte[] _buffer = new byte[64 * 1024];
-    private readonly byte[] _line = new byte[MaxLineLength];
+    private byte[] _line = new byte[InitialLineLength];
     public long BytesRead { get; private set; }
 
     public RolloutSnapshot Read(
@@ -74,14 +75,16 @@ internal sealed class RolloutReader
             stream.Position = Math.Max(0, length - (byteBudget - (BytesRead - before)));
         }
 
-        var rows = new RowCollector(cached, maxRows);
+        var rows = new RowCollector(cached, maxRows, antigravity ? file.Directory!.Parent!.Parent!.Name : null);
         var offset = Scan(stream, length, rows, cached is null && stream.Position > 0, token);
         return rows.Snapshot(length, file.LastWriteTimeUtc.Ticks, offset);
     }
 
     private bool Matches(FileStream file, RolloutProbe probe)
     {
-        var bytes = _buffer.AsSpan(0, probe.Length);
+        if (probe.Length > _maxLineLength) return false;
+        EnsureCapacity(probe.Length);
+        var bytes = _line.AsSpan(0, probe.Length);
         file.Position = probe.Start;
         file.ReadExactly(bytes);
         BytesRead += bytes.Length;
@@ -138,6 +141,7 @@ internal sealed class RolloutReader
 
     private bool Append(ReadOnlySpan<byte> bytes, ref int used, RowCollector rows)
     {
+        EnsureCapacity(used + bytes.Length);
         var count = Math.Min(bytes.Length, _line.Length - used);
         bytes[..count].CopyTo(_line.AsSpan(used));
         used += count;
@@ -146,11 +150,17 @@ internal sealed class RolloutReader
             return true;
         }
 
-        rows.Partial |= _line.AsSpan(0, 256).IndexOf("\"token_usage_record\""u8) >= 0;
+        rows.Partial |= antigravity || _line.AsSpan(0, 256).IndexOf("\"token_usage_record\""u8) >= 0;
         return false;
     }
 
-    private sealed class RowCollector(RolloutSnapshot? previous, int capacity)
+    private void EnsureCapacity(int required)
+    {
+        if (required > _line.Length && _line.Length < _maxLineLength)
+            Array.Resize(ref _line, Math.Min(_maxLineLength, Math.Max(_line.Length * 2, required)));
+    }
+
+    private sealed class RowCollector(RolloutSnapshot? previous, int capacity, string? agySession)
     {
         private readonly Queue<UsageResponse> _responses = previous is null ? [] : new(previous.Responses);
         private readonly List<DateTimeOffset> _legacy = previous is null ? [] : new(previous.Legacy);
@@ -165,7 +175,11 @@ internal sealed class RolloutReader
                 return false;
             }
 
-            switch (UsageRecordParser.TryRead(line, _responses.Count == 0, out var item, out var at))
+            DateTimeOffset at = default;
+            var type = agySession == null
+                ? UsageRecordParser.TryRead(line, _responses.Count == 0, out var item, out at)
+                : AntigravityTranscript.TryRead(line, agySession, out item);
+            switch (type)
             {
                 case RowType.Response:
                     if (_responses.Count == capacity)

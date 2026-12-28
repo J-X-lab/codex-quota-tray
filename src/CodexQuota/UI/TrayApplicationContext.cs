@@ -1,3 +1,5 @@
+using CodexQuota.Analytics;
+using CodexQuota.Antigravity;
 using CodexQuota.Codex;
 using CodexQuota.Domain;
 using CodexQuota.Refresh;
@@ -44,9 +46,10 @@ public sealed partial class TrayApplicationContext : ApplicationContext
     public TrayApplicationContext(RefreshScheduler scheduler, StartupService startupService,
         BackgroundSettingsService backgroundSettingsService,
         AppSettingsService appSettingsService, IAccountUsageSource usageSource, IAccountAuthSource authSource,
-        QuotaHistoryService quotaHistoryService)
+        QuotaHistoryService quotaHistoryService, QuotaHistoryService? geminiHistory = null)
         : this(scheduler, startupService, backgroundSettingsService,
-            appSettingsService, usageSource, authSource, quotaHistoryService, new TraySurface(), PreviewBuild)
+            appSettingsService, usageSource, authSource, quotaHistoryService, new TraySurface(), PreviewBuild,
+            geminiHistory: geminiHistory)
     { }
 
 #if QUOTA_PREVIEW
@@ -59,10 +62,15 @@ public sealed partial class TrayApplicationContext : ApplicationContext
         BackgroundSettingsService backgroundSettingsService,
         AppSettingsService appSettingsService, IAccountUsageSource usageSource, IAccountAuthSource authSource,
         QuotaHistoryService quotaHistoryService, ITraySurface tray, bool preview,
-        RefreshScheduler? geminiScheduler = null)
+        RefreshScheduler? geminiScheduler = null, QuotaHistoryService? geminiHistory = null,
+        Func<LocalUsageRange, CancellationToken, Task<LocalUsageReport>>? geminiReader = null,
+        Func<CancellationToken, Task<GeminiCredits?>>? creditsReader = null)
     {
         _scheduler = scheduler;
         _geminiScheduler = geminiScheduler ?? CreateGeminiScheduler();
+        _geminiHistory = geminiHistory ?? new(TimeProvider.System);
+        _readGemini = geminiReader ?? LocalUsageService.ForAntigravity().ReadAsync;
+        _readCredits = creditsReader ?? new AntigravityQuotaSource().ReadCreditsAsync;
         _startupService = startupService;
         _backgroundSettingsService = backgroundSettingsService;
         _settings = appSettingsService;
@@ -115,13 +123,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext
         {
             var classic = new DetailsForm();
             classic.RefreshRequested += OnClassicRefresh;
-            classic.ConfigureCharts(!IsGemini && _settings.ShowUsageHistory, !IsGemini && _settings.ShowQuotaHistory);
+            classic.ConfigureCharts(_settings.ShowUsageHistory, _settings.ShowQuotaHistory);
             _panel = classic;
             classic.ApplyTheme(_theme);
         }
         else
         {
-            var panel = new DashboardForm();
+            var panel = new DashboardForm(geminiReader: _readGemini);
             panel.Command += OnCommand;
             panel.ClockTick += OnClock;
             _panel = panel;
@@ -145,6 +153,8 @@ public sealed partial class TrayApplicationContext : ApplicationContext
         _panel.Dispose();
         _panel = null;
         CancelTrend();
+        CancelGeminiDays();
+        CancelCredits();
     }
 
     private void PanelVisibilityChanged(object? sender, EventArgs e)
@@ -152,6 +162,8 @@ public sealed partial class TrayApplicationContext : ApplicationContext
         if (!PanelVisible)
         {
             CancelTrend();
+            CancelGeminiDays();
+            CancelCredits();
             Classic?.SetRefreshing(false);
         }
     }
@@ -169,6 +181,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext
                 Math.Max(area.Top, area.Bottom - classic.Height - 12)));
         }
         RefreshTrend();
+        if (IsGemini)
+        {
+            RefreshGeminiDays(force: true);
+            RefreshCredits();
+        }
         if (_profileFailed && !_profilePending && DateTimeOffset.UtcNow - _lastProfile > TimeSpan.FromMinutes(1))
             RequestProfile();
     }
@@ -203,6 +220,9 @@ public sealed partial class TrayApplicationContext : ApplicationContext
     private void UpdatePanel()
     {
         var now = DateTimeOffset.Now;
+        var daily = IsGemini ? _geminiDays : _usageHistory;
+        var pending = IsGemini ? _dailyRead != null : _profilePending;
+        var failed = IsGemini ? _dailyFailed : _profileFailed;
         if (Dashboard is { } panel)
         {
             panel.Update(s =>
@@ -213,35 +233,39 @@ public sealed partial class TrayApplicationContext : ApplicationContext
                 {
                     Provider = _settings.Provider,
                     GeminiIssue = _geminiIssue,
+                    Credits = IsGemini ? _credits : null,
+                    CreditsState = IsGemini && _settings.ShowGeminiCredits ? _creditsState : LoadState.Idle,
                     Snapshot = _snapshot,
                     Now = now,
                     QuotaStyle = _settings.QuotaStyle,
                     ShowTextShadow = _settings.ShowTextShadow,
                     Window = _settings.QuotaWindowMode,
-                    ShowCloud = !IsGemini && _settings.ShowUsageHistory,
-                    ShowQuota = !IsGemini && _settings.ShowQuotaHistory,
+                    ShowCloud = _settings.ShowUsageHistory,
+                    ShowQuota = _settings.ShowQuotaHistory,
                     QuotaRange = _settings.QuotaRange,
                     Status = _manualStatus,
                     Interval = _settings.RefreshInterval,
                     Refreshing = _refreshing,
                     Refreshable = IsGemini || !_loginInProgress,
-                    CloudPending = _profilePending && _usageHistory == null,
-                    CloudStale = _profileFailed && _usageHistory != null,
-                    CloudUnavailable = _profileFailed && _usageHistory == null,
+                    CloudPending = pending && daily == null,
+                    CloudStale = failed && daily != null,
+                    CloudUnavailable = failed && daily == null,
+                    LocalDaysPartial = IsGemini && _dailyPartial,
                     QuotaPlot = _quotaPlot,
                     Resets = _trend.ResetCount,
                     SampleCount = _trend.SampleCount
                 };
-                return ReferenceEquals(s.Summary, _usageHistory?.Summary) && s.CloudRange == _settings.UsageRange
-                    ? state : state.WithCloud(_usageHistory, _settings.UsageRange);
+                return ReferenceEquals(s.DailySource, daily) && s.CloudRange == _settings.UsageRange
+                    ? state : state.WithCloud(daily, _settings.UsageRange);
             });
         }
         if (Classic is { } classic)
         {
             classic.UpdateView(ViewModel(), QuotaVisualState.FromRemaining(_snapshot?.RemainingPercent));
             classic.SetRefreshing(_refreshing);
-            classic.UpdateHistoryCharts(_usageHistory, _settings.UsageRange, _trend.Points,
-                _settings.QuotaRange, TimeZoneInfo.Local, Selection.DisplayName, _trend.UsagePercent);
+            classic.UpdateHistoryCharts(daily, _settings.UsageRange, _trend.Points,
+                _settings.QuotaRange, TimeZoneInfo.Local, Selection.DisplayName, _trend.UsagePercent,
+                IsGemini, _dailyPartial || _dailyFailed);
         }
     }
 

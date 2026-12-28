@@ -229,7 +229,8 @@ public sealed partial class TrayApplicationContext
         if (_refreshing || _manualStatus == ManualRefreshStatus.Refreshing || _shuttingDown) return Task.CompletedTask;
         _feedbackTimer.Stop();
         _manualStatus = ManualRefreshStatus.Refreshing;
-        RequestProfile();
+        if (IsGemini) RefreshGeminiDays(force: true);
+        else RequestProfile();
         if (PanelVisible) UpdatePanel();
         else ShowDetailsCore();
         return _manualTask = RefreshSourceAsync(++_manualRequest, _providerRun.Token);

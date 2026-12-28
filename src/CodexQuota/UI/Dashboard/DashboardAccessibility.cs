@@ -46,7 +46,7 @@ internal sealed partial class DashboardForm
         {
             DashAction.Overview => "Ctrl+1",
             DashAction.Account => "Ctrl+2",
-            DashAction.Device => "Ctrl+3",
+            DashAction.Device => form.State.IsGemini ? "Ctrl+2" : "Ctrl+3",
             DashAction.Pin => "Ctrl+P",
             DashAction.Refresh => "F5",
             DashAction.Close => "Esc",
@@ -60,7 +60,7 @@ internal sealed partial class DashboardForm
                 var state = AccessibleStates.Focusable;
                 if (target.Selected) state |= AccessibleStates.Selected | AccessibleStates.Pressed;
                 if (target.Action == form.FocusAction) state |= AccessibleStates.Focused;
-                if (target.Action == DashAction.Refresh && (!form.State.Refreshable || form.State.Refreshing))
+                if (target.Action == DashAction.Refresh && (!form.State.Refreshable || form.State.Busy))
                     state |= AccessibleStates.Unavailable;
                 return state;
             }

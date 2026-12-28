@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Windows.Forms;
+using CodexQuota.Analytics;
 using CodexQuota.Antigravity;
 using CodexQuota.Codex;
 using CodexQuota.Domain;
@@ -520,21 +521,23 @@ public sealed class TrayIntegrationTests
             Pump(() => test.Surface.State?.Text == "72" && panel.State.Cloud.Total == 11 && !panel.State.Refreshing);
             Assert.Equal(0, test.Gemini.QuotaReads);
             Assert.Equal("Codex 额度", panel.AccessibleName);
+            Assert.False(test.Surface.Item("设置", "复制 agy 状态栏配置").Available);
             var title = new Rectangle(0, 0, DashboardLayout.ThemeBounds.Left, 50);
             Assert.DoesNotContain(panel.LayoutMap.Targets, t => title.IntersectsWith(t.Bounds));
             panel.Execute(DashAction.Account);
             test.Gemini.Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
             test.Surface.Item("额度来源", "Gemini").PerformClick();
             Assert.Equal("Gemini 额度", panel.AccessibleName);
+            Assert.True(test.Surface.Item("设置", "复制 agy 状态栏配置").Available);
             Assert.DoesNotContain(panel.LayoutMap.Targets, t => title.IntersectsWith(t.Bounds));
             Assert.Null(panel.State.Snapshot);
             Assert.Equal("--", test.Surface.State?.Text);
             Assert.Equal(DashPage.Overview, panel.State.Page);
             Assert.Empty(panel.State.Cloud.Days);
-            Assert.Empty(panel.LayoutMap.Plots);
+            Assert.Equal(PlotKind.Account, Assert.Single(panel.LayoutMap.Plots).Kind);
             Assert.False(panel.LayoutMap.Has(DashAction.SignIn));
             Assert.False(test.Surface.Item("账号登录…").Available);
-            Assert.False(test.Surface.Item("概览图表").Available);
+            Assert.True(test.Surface.Item("概览图表").Available);
             Assert.True(test.Surface.Item("额度来源", "Gemini").Checked);
             Assert.False(test.Surface.Item("额度来源", "Codex").Checked);
             Assert.Equal(QuotaProvider.Gemini, new AppSettingsService(test.Store).Provider);
@@ -545,10 +548,14 @@ public sealed class TrayIntegrationTests
             Assert.StartsWith("Gemini", panel.AccessibleDescription);
             test.Source.Emit(Plus);
             test.Source.Notify(false);
+            panel.Execute(DashAction.Account);
+            Assert.Equal(DashPage.Overview, panel.State.Page);
             panel.HandleKey(Keys.Control | Keys.D2);
             panel.HandleKey(Keys.Control | Keys.D3);
-            Application.DoEvents();
-            Assert.Equal(DashPage.Overview, panel.State.Page);
+            Pump(() => panel.State.DeviceState == LoadState.Loaded);
+            Assert.Equal(DashPage.Device, panel.State.Page);
+            panel.HandleKey(Keys.Control | Keys.D1);
+            Assert.Equal(2, panel.LayoutMap.Plots.Count);
             Assert.Equal("83", test.Surface.State?.Text);
             test.Gemini.Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
             panel.Execute(DashAction.Refresh);
@@ -594,11 +601,13 @@ public sealed class TrayIntegrationTests
             gemini.PerformClick();
             Assert.False(test.Tray.PanelVisible);
             Assert.Equal("83", test.Surface.State?.Text);
+            Assert.Empty(test.LocalReads);
             test.Tray.ShowDetails();
             Assert.True(panel.State.IsGemini);
             Assert.Equal(DashPage.Overview, panel.State.Page);
             Assert.Equal(83, panel.State.Snapshot?.RemainingPercent);
-            Assert.Empty(panel.LayoutMap.Plots);
+            Assert.Equal(2, panel.LayoutMap.Plots.Count);
+            Assert.Equal([LocalUsageRange.Days30], test.LocalReads);
             Assert.Equal(1, test.Gemini.QuotaReads);
         });
     }
@@ -637,6 +646,221 @@ public sealed class TrayIntegrationTests
             Pump(() => panel.State.GeminiIssue == GeminiIssue.SignIn);
             Assert.Null(panel.State.Snapshot);
             Assert.Equal("--", test.Surface.State?.Text);
+        });
+    }
+
+    private static LocalUsageReport AgUsage(LocalUsageRange range, int input = 100, bool partial = false)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var timeline = new UsageTimeline(range, now, TimeZoneInfo.Utc);
+        timeline.Add(new(Guid.NewGuid(), now.AddDays(-1), "gemini-other", new(501, 0, 24, 9, 525, 1)));
+        timeline.Add(new(Guid.NewGuid(), now, "gemini-neon-medium", new(input, 10, 25, 0, input + 25, 1)
+            { MissingReasoning = true }));
+        timeline.Add(new(Guid.NewGuid(), now, "gemini-flash", new(30, 10, 5, 3, 35, 1)));
+        return timeline.Build(partial);
+    }
+
+    [Fact]
+    public void GeminiLocalDaysAndModelsAreUsableEvenWhenVerificationIsPending()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture(gemini: true);
+            test.ReadLocal = (range, _) => Task.FromResult(AgUsage(range, partial: range == LocalUsageRange.Days90));
+            test.Tray.ShowDetails();
+            var panel = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => panel.State.GeminiIssue == GeminiIssue.VerifyAccount && !panel.State.Refreshing);
+            Assert.Equal(685, panel.State.Cloud.Total);
+            Assert.Equal(30, panel.State.Cloud.Days.Count);
+            Assert.Equal(160, panel.State.Cloud.Days[^1].Tokens);
+            Assert.Null(panel.State.Summary);
+            Assert.Equal(525, panel.State.Cloud.Days[^2].Tokens);
+            Assert.Equal(0, panel.State.Cloud.Days[^3].Tokens);
+            var quotaReads = test.Gemini.QuotaReads;
+            panel.Execute(DashAction.CloudQuarter);
+            Assert.Equal(90, panel.State.Cloud.Days.Count);
+            Assert.True(panel.State.LocalDaysPartial);
+            panel.Execute(DashAction.CloudWeek);
+            Assert.Equal(7, panel.State.Cloud.Days.Count);
+            Assert.False(panel.State.LocalDaysPartial);
+            panel.Execute(DashAction.Device);
+            panel.Execute(DashAction.LocalWeek);
+            Assert.Equal(685, panel.State.DisplayedTotals?.Total);
+            var bounds = Assert.Single(panel.LayoutMap.Plots).Bounds;
+            panel.Inspect(new(bounds.Right - 10, bounds.Top + 4), true);
+            Assert.Equal(6, panel.State.SelectedDay?.Index);
+            Assert.Equal(160, panel.State.DisplayedTotals?.Total);
+            Assert.Equal(2, panel.State.ModelRows.Count);
+            Assert.True(panel.State.DisplayedTotals?.MissingReasoning);
+            panel.Execute(DashAction.ModelFirst);
+            Assert.Equal("gemini-neon-medium", panel.State.SelectedModel?.Model);
+            Assert.Equal(125, panel.State.DisplayedTotals?.Total);
+            Assert.Equal(10, panel.State.DisplayedTotals?.CachedInput);
+            test.ReadLocal = (range, _) => Task.FromResult(AgUsage(range, 200));
+            panel.HandleKey(Keys.F5);
+            Assert.Equal(225, panel.State.DisplayedTotals?.Total);
+            Assert.Equal(6, panel.State.SelectedDay?.Index);
+            panel.Execute(DashAction.Overview);
+            Assert.Equal(260, panel.State.Cloud.Days[^1].Tokens);
+            panel.Execute(DashAction.Device);
+            Assert.Equal(quotaReads, test.Gemini.QuotaReads);
+            Assert.Equal(0, test.Source.UsageReads);
+            Assert.Equal(0, test.Source.QuotaReads);
+            Assert.False(File.Exists(test.HistoryPath));
+            Assert.False(File.Exists(test.GeminiPath));
+            test.ReadLocal = (_, _) => Task.FromException<LocalUsageReport>(new IOException());
+            panel.HandleKey(Keys.F5);
+            Assert.Equal(LoadState.Failed, panel.State.DeviceState);
+            Assert.Null(panel.State.DisplayedTotals);
+            Assert.True(panel.LayoutMap.Has(DashAction.LocalRetry));
+            test.ReadLocal = (range, _) => Task.FromResult(AgUsage(range));
+            panel.Execute(DashAction.LocalRetry);
+            Assert.Equal(LoadState.Loaded, panel.State.DeviceState);
+        });
+    }
+
+    [Fact]
+    public void DelayedGeminiLogsCannotOverwriteAnotherRangeOrProvider()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture(gemini: true);
+            var requests = new List<(CancellationToken Token, TaskCompletionSource<LocalUsageReport> Read)>();
+            test.ReadLocal = (_, token) =>
+            {
+                requests.Add((token, new(TaskCreationOptions.RunContinuationsAsynchronously)));
+                return requests[^1].Read.Task;
+            };
+            test.Tray.ShowDetails();
+            var panel = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => !panel.State.Refreshing && panel.State.CloudPending);
+            panel.Execute(DashAction.CloudQuarter);
+            Assert.True(requests[0].Token.IsCancellationRequested);
+            requests[1].Read.SetResult(AgUsage(LocalUsageRange.Days90));
+            Pump(() => panel.State.Cloud.Days.Count == 90);
+            requests[0].Read.SetResult(AgUsage(LocalUsageRange.Days30, 999));
+            Application.DoEvents();
+            Assert.Equal(685, panel.State.Cloud.Total);
+            panel.Execute(DashAction.CloudWeek);
+            var toggle = test.Surface.Item("概览图表", "Token 日用量");
+            toggle.PerformClick();
+            Assert.True(requests[2].Token.IsCancellationRequested);
+            Assert.Empty(panel.LayoutMap.Plots);
+            toggle.PerformClick();
+            panel.Hide();
+            Assert.True(requests[3].Token.IsCancellationRequested);
+            test.Tray.ShowDetails();
+            var current = requests[^1];
+            panel.Execute(DashAction.Device);
+            Assert.True(current.Token.IsCancellationRequested);
+            var device = requests[^1];
+            test.Surface.Item("额度来源", "Codex").PerformClick();
+            Assert.True(device.Token.IsCancellationRequested);
+            foreach (var (_, read) in requests.Skip(2)) read.SetResult(AgUsage(LocalUsageRange.Days7, 666));
+            Pump(() => !panel.State.IsGemini && panel.State.Cloud.Total == 11);
+            Assert.Null(panel.State.Device);
+            Assert.Equal(UsageHistoryRange.Days30, panel.State.CloudRange);
+            Assert.True(panel.State.ShowCloud);
+        });
+    }
+
+    [Fact]
+    public void CreditsAreOptionalThrottledIndependentAndClearedWhenSwitching()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture(gemini: true);
+            test.Tray.ShowDetails();
+            var panel = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => panel.State.GeminiIssue == GeminiIssue.VerifyAccount && !panel.State.Refreshing);
+            var toggle = test.Surface.Item("设置", "显示 AI 积分");
+            Assert.True(toggle.Available);
+            Assert.False(test.Settings.ShowGeminiCredits);
+            Assert.False(panel.State.ShowGeminiCredits);
+            test.Gemini.Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            test.Gemini.Reply.SetResult(Pro with { ObservedAt = DateTimeOffset.Now });
+            panel.HandleKey(Keys.F5);
+            Pump(() => panel.State.Status == ManualRefreshStatus.Success && !panel.State.Refreshing);
+            Assert.Equal(0, test.CreditReads);
+            panel.Hide();
+            toggle.PerformClick();
+            Assert.True(new AppSettingsService(test.Store).ShowGeminiCredits);
+            Assert.Equal(0, test.CreditReads);
+            test.ReadCredits = _ => Task.FromResult<GeminiCredits?>(new(0, "Pro"));
+            test.Tray.ShowDetails();
+            Assert.True(panel.State.ShowGeminiCredits);
+            Assert.Equal(0, panel.State.Credits?.Balance);
+            panel.Execute(DashAction.Device);
+            panel.Execute(DashAction.Overview);
+            Assert.Equal(1, test.CreditReads);
+            test.ReadCredits = _ => Task.FromResult<GeminiCredits?>(null);
+            panel.HandleKey(Keys.F5);
+            Pump(() => test.CreditReads == 2 && !panel.State.Refreshing && panel.State.Status == ManualRefreshStatus.Success);
+            Assert.Null(panel.State.Credits);
+            Assert.Equal(LoadState.Loaded, panel.State.CreditsState);
+            test.ReadCredits = _ => Task.FromException<GeminiCredits?>(new IOException());
+            panel.HandleKey(Keys.F5);
+            Pump(() => test.CreditReads == 3 && !panel.State.Refreshing && panel.State.Status == ManualRefreshStatus.Success);
+            Assert.Equal(LoadState.Failed, panel.State.CreditsState);
+            Assert.Equal(83, panel.State.Snapshot?.RemainingPercent);
+            var late = new TaskCompletionSource<GeminiCredits?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            CancellationToken pending = default;
+            test.ReadCredits = token => { pending = token; return late.Task; };
+            panel.HandleKey(Keys.F5);
+            Pump(() => panel.State.CreditsState == LoadState.Loading);
+            test.Surface.Item("额度来源", "Codex").PerformClick();
+            Assert.True(pending.IsCancellationRequested);
+            late.SetResult(new(99, "Ultra"));
+            Pump(() => !panel.State.IsGemini && panel.State.Cloud.Total == 11);
+            Assert.Null(panel.State.Credits);
+            Assert.False(panel.State.ShowGeminiCredits);
+            Assert.False(toggle.Available);
+        });
+    }
+
+    [Fact]
+    public void BothGeminiWindowsAreSampledAndOnlyIdentifiedAccountsReachTheirOwnJournal()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture(gemini: true);
+            test.Tray.ShowDetails();
+            var panel = Assert.IsType<DashboardForm>(test.Tray.ActivePanel);
+            Pump(() => panel.State.GeminiIssue == GeminiIssue.VerifyAccount && !panel.State.Refreshing);
+            var now = DateTimeOffset.UtcNow;
+            void Refresh(QuotaSnapshot sample)
+            {
+                test.Gemini.Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                test.Gemini.Reply.SetResult(sample);
+                panel.HandleKey(Keys.F5);
+                Pump(() => !panel.State.Refreshing && panel.State.Status == ManualRefreshStatus.Success &&
+                    panel.State.Snapshot == sample && panel.State.SampleCount > 0);
+            }
+            var anonymous = Plus with { ObservedAt = now.AddMinutes(-4), Benefits = null };
+            Refresh(anonymous);
+            Assert.False(File.Exists(test.GeminiPath));
+            Assert.False(File.Exists(test.HistoryPath));
+            Refresh(anonymous with { ObservedAt = now.AddMinutes(-3), UsedPercent = 30, RemainingPercent = 70 });
+            Pump(() => panel.State.SampleCount == 2);
+            panel.Execute(DashAction.Weekly);
+            Pump(() => panel.State.SampleCount == 2);
+            Assert.Equal(10080, panel.State.Selection.WindowDurationMinutes);
+            Assert.Equal(70, panel.State.Snapshot?.RemainingPercent);
+            var recognized = anonymous with { ObservedAt = now.AddMinutes(-2), AccountStamp = "agy-first" };
+            Refresh(recognized);
+            Assert.Equal(1, panel.State.SampleCount);
+            Refresh(recognized with { ObservedAt = now.AddMinutes(-1), AccountStamp = "agy-second" });
+            Assert.Equal(1, panel.State.SampleCount);
+            Assert.False(File.Exists(test.HistoryPath));
+            var history = new QuotaHistoryService(test.GeminiPath, TimeProvider.System);
+            foreach (var key in new[] { "agy-first", "agy-second" })
+            {
+                var shortSample = Assert.Single(history.GetSamples(key, QuotaHistoryRange.Hours24, now, TimeZoneInfo.Utc, 300));
+                Assert.Equal(28, shortSample.UsedPercent);
+                var weekSample = Assert.Single(history.GetSamples(key, QuotaHistoryRange.Hours24, now, TimeZoneInfo.Utc, 10080));
+                Assert.Equal(41, weekSample.UsedPercent);
+            }
+            Assert.Empty(history.GetSamples("agy-session", QuotaHistoryRange.Hours24, now, TimeZoneInfo.Utc, 300));
         });
     }
 
@@ -696,7 +920,7 @@ public sealed class TrayIntegrationTests
             test.Surface.Item("额度来源", "Gemini").PerformClick();
             Pump(() => test.Surface.State?.Text == "83");
             Assert.Contains(classic.Controls.OfType<Label>(), l => l.Text == "Gemini 周额度");
-            Assert.DoesNotContain(classic.Controls.OfType<HistoryChartControl>(), c => c.Visible);
+            Assert.Equal(2, classic.Controls.OfType<HistoryChartControl>().Count(c => c.Visible));
             test.Surface.Item("额度来源", "Codex").PerformClick();
             Pump(() => test.Surface.State?.Text == "72");
             Assert.Contains(classic.Controls.OfType<Label>(), l => l.Text.StartsWith("Codex"));
@@ -726,6 +950,12 @@ public sealed class TrayIntegrationTests
         private readonly string _root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         internal string ImagePath => Path.Combine(_root, "b.png");
         internal string HistoryPath => Path.Combine(_root, "h.jsonl");
+        internal string GeminiPath => Path.Combine(_root, "gemini.jsonl");
+        internal readonly List<LocalUsageRange> LocalReads = [];
+        internal int CreditReads;
+        internal Func<CancellationToken, Task<GeminiCredits?>> ReadCredits = _ => Task.FromResult<GeminiCredits?>(null);
+        internal Func<LocalUsageRange, CancellationToken, Task<LocalUsageReport>> ReadLocal =
+            (range, _) => Task.FromResult(new UsageTimeline(range, DateTimeOffset.Now, TimeZoneInfo.Local).Build(false));
         internal readonly MemoryStore Store = new();
         internal readonly Source Source = new();
         internal readonly Source Gemini = new();
@@ -749,7 +979,9 @@ public sealed class TrayIntegrationTests
             Tray = new(new(new(Source, Retry), new SystemAsyncDelay()),
                 new(Store, Path.Combine(_root, "preview.exe")), new(Store, ImagePath),
                 Settings, Source, Source, History, Surface, true,
-                new(new(Gemini, new Retry()), new SystemAsyncDelay()));
+                new(new(Gemini, new Retry()), new SystemAsyncDelay()), new(GeminiPath, TimeProvider.System),
+                (range, token) => { LocalReads.Add(range); return ReadLocal(range, token); },
+                token => { CreditReads++; return ReadCredits(token); });
         }
 
         public void Dispose()

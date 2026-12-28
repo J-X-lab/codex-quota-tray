@@ -19,12 +19,17 @@ internal static partial class DashboardRenderer
             {
                 PlotKind.Quota when s.QuotaRange == QuotaHistoryRange.Today => "今日暂无采样",
                 PlotKind.Quota => "等待本地采样",
+                PlotKind.Account when s.IsGemini && s.CloudPending => "正在读取本机 agy 记录…",
+                PlotKind.Account when s.IsGemini && s.CloudUnavailable => "无法读取本机 agy 记录",
+                PlotKind.Account when s.IsGemini && s.LocalDaysPartial => "本机记录不完整，暂无可用数据",
+                PlotKind.Account when s.IsGemini => "该时段暂无本机 agy 记录",
                 PlotKind.Account when s.CloudPending => "正在同步日统计…",
                 PlotKind.Account when s.CloudUnavailable => "账号日统计暂不可用",
                 PlotKind.Account => "暂无账号日记录",
                 _ when s.DeviceState == LoadState.Loading => "正在汇总本机用量…",
                 _ when s.DeviceState == LoadState.Failed => "无法读取本机记录",
                 _ when s.Device?.IsPartial == true => "本机记录不完整，暂无可用数据",
+                _ when s.IsGemini => "该时段暂无本机 agy 记录",
                 _ => "该时段没有响应记录"
             };
             d.Label(empty, 30, r.Y, 340, r.Height, 13, d.C.Muted, false, Center);
@@ -58,7 +63,9 @@ internal static partial class DashboardRenderer
         }
         if (p.Kind == PlotKind.Account)
         {
-            d.Label("Token 日用量", 32, y + 6, 178, 29, 14, d.C.Primary, true);
+            var title = !s.IsGemini ? "Token 日用量" :
+                s.LocalDaysPartial ? "本机 Token · 部分记录" : "本机 Token 日用量";
+            d.Label(title, 32, y + 6, 178, 29, 14, d.C.Primary, true);
             return;
         }
         d.Label(s.SelectedModel == null ? "Token 分布" : "所选模型 · Token 分布", 32, y + 6, 206, 29, 14, d.C.Primary, true);

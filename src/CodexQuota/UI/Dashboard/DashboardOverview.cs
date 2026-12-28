@@ -71,6 +71,25 @@ internal static partial class DashboardRenderer
     {
         var y = rect.Y;
         d.Round(rect, 10, d.C.Panel, d.C.Line);
+        if (s.ShowGeminiCredits)
+        {
+            var amount = s.CreditsState switch
+            {
+                LoadState.Loading => "查询中…",
+                LoadState.Failed => "暂时无法查询",
+                _ => s.Credits?.Balance.ToString("N0") ?? "账号未提供"
+            };
+            d.Label("可用 AI 积分", 32, y, 135, 30, 12, d.C.Text);
+            d.Label(amount, 165, y, 201, 30, 12, s.Credits == null ? d.C.Muted : d.C.Accent, true, Right);
+            y += 30;
+        }
+        if (s.RecentContext is { } context)
+        {
+            d.Label($"最近会话 · {context.ObservedAt.LocalDateTime:HH:mm}", 32, y, 132, 30, 12, d.C.Text);
+            d.Track(new(165, y + 13, 83, 4), context.UsedPercent / 100d, d.C.Soft, d.C.Token);
+            d.Label($"上下文已用 {context.UsedPercent}%", 252, y, 114, 30, 12, d.C.Text, true, Right);
+            y += 30;
+        }
         if (s.ExpiredBatch)
         {
             d.Label("重置券  ·  数量待同步", 32, y, 260, 30, 12, d.C.Warning, true);

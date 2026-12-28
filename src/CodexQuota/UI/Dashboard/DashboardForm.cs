@@ -7,6 +7,7 @@ namespace CodexQuota.UI.Dashboard;
 internal sealed partial class DashboardForm : Form
 {
     private readonly Func<LocalUsageRange, CancellationToken, Task<LocalUsageReport>> _read;
+    private readonly Func<LocalUsageRange, CancellationToken, Task<LocalUsageReport>> _readGemini;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
     private readonly System.Windows.Forms.Timer _clock = new() { Interval = 30_000 };
     private readonly Stopwatch _motion = new();
@@ -50,9 +51,11 @@ internal sealed partial class DashboardForm : Form
     internal event Action<DashAction>? Command;
     internal event Action? ClockTick;
 
-    internal DashboardForm(Func<LocalUsageRange, CancellationToken, Task<LocalUsageReport>>? reader = null)
+    internal DashboardForm(Func<LocalUsageRange, CancellationToken, Task<LocalUsageReport>>? reader = null,
+        Func<LocalUsageRange, CancellationToken, Task<LocalUsageReport>>? geminiReader = null)
     {
         _read = reader ?? new LocalUsageService().ReadAsync;
+        _readGemini = geminiReader ?? LocalUsageService.ForAntigravity().ReadAsync;
         LayoutMap = DashboardLayout.Build(State);
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
@@ -120,7 +123,7 @@ internal sealed partial class DashboardForm : Form
     {
         if (IsDisposed || Disposing) return;
         var next = update(State);
-        if (next.IsGemini && next.Page != DashPage.Overview) next = next with { Page = DashPage.Overview };
+        if (next.IsGemini && next.Page == DashPage.Account) next = next with { Page = DashPage.Overview };
         if (next == State) return;
         var changedProvider = next.Provider != State.Provider;
         if (changedProvider) Text = AccessibleName = $"{next.Provider} 额度";
@@ -134,8 +137,9 @@ internal sealed partial class DashboardForm : Form
             Cursor = Cursors.Default;
             _tips.SetToolTip(this, null);
         }
-        var changedAccount = changedProvider || State.Snapshot?.AccountStamp != next.Snapshot?.AccountStamp ||
-            State.Snapshot != null && next.Snapshot == null;
+        // A local agy selection spans all accounts and remains usable while quota verification changes.
+        var changedAccount = changedProvider || !next.IsGeminiDevice &&
+            (State.Snapshot?.AccountStamp != next.Snapshot?.AccountStamp || State.Snapshot != null && next.Snapshot == null);
         if (next.SelectedDay != null && (changedPage || changedAccount || next.Device == null))
             next = next.SelectDay(null);
         var nextLayout = DashboardLayout.Build(next);
@@ -383,7 +387,7 @@ internal sealed partial class DashboardForm : Form
         if (State.Page == DashPage.Overview && gaugeBounds.Contains(e.ClipRectangle)) return;
         if (night.HasValue) DayNightSwitch.Draw(d, night.Value);
         DashboardRenderer.Overlay(d, LayoutMap, State, _hover, FocusAction, Probe,
-            _animate && State.Refreshing ? Environment.TickCount64 % 960 * .375f : 0);
+            _animate && State.Busy ? Environment.TickCount64 % 960 * .375f : 0);
         if (!_nativeCorners)
             d.Round(new(.5f, .5f, DashboardLayout.Width - 1, LayoutMap.Height - 1), 16, Color.Transparent, d.C.Line);
     }

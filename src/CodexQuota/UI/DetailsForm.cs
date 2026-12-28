@@ -343,7 +343,7 @@ public sealed class DetailsForm : Form
         QuotaHistoryRange quotaRange,
         TimeZoneInfo timeZone,
         string quotaWindowName = "额度",
-        double? rangeUsage = null)
+        double? rangeUsage = null, bool localDays = false, bool partial = false)
     {
         ArgumentNullException.ThrowIfNull(quotaSamples, "quotaSamples");
         ArgumentNullException.ThrowIfNull(timeZone, "timeZone");
@@ -357,7 +357,10 @@ public sealed class DetailsForm : Form
                 ? DateTimeOffset.MinValue : new DateTimeOffset(date, offset);
             return new HistoryChartPoint(time, day.Tokens);
         }).ToArray();
-        _usageChart.SetData("Token 日用量", $"{usageDays}天", points, Color.FromArgb(59, 130, 246), percentageScale: false, FormatTokens, (DateTimeOffset timestamp) => TimeZoneInfo.ConvertTime(timestamp, timeZone).ToString("MM-dd"), "暂无历史数据", showLatestValue: false);
+        var dailyTitle = localDays ? partial ? "本机 Token · 部分记录" : "本机 Token 日用量" : "Token 日用量";
+        _usageChart.SetData(dailyTitle, $"{usageDays}天", points, Color.FromArgb(59, 130, 246),
+            percentageScale: false, FormatTokens, timestamp => TimeZoneInfo.ConvertTime(timestamp, timeZone).ToString("MM-dd"),
+            localDays ? "暂无本机 agy 记录" : "暂无历史数据", showLatestValue: false);
         HistoryChartPoint[] points2 = quotaSamples.Select((QuotaHistorySample sample) => new HistoryChartPoint(sample.ObservedAt, sample.UsedPercent)).ToArray();
         var quotaZone = quotaRange.ChartTimeZone(timeZone);
         _quotaChart.SetData($"{quotaWindowName}使用", GetQuotaRangeLabel(quotaRange), points2,

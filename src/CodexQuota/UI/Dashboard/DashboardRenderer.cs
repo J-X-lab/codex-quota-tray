@@ -59,7 +59,14 @@ internal static partial class DashboardRenderer
                 Rgb(0x64D6FF), Rgb(0xC6A0FF));
             d.G.FillPath(fill, star);
             d.Label("Gemini", 53, 8, 78, 34, 19, d.C.Primary, true, latin: true);
-            d.Label("Antigravity", 134, 10, 100, 31, 13, d.C.Text, latin: true);
+            if ((s.Snapshot?.Benefits?.PlanName ?? (s.ShowGeminiCredits ? s.Credits?.Plan : null)) is { } tier)
+            {
+                var size = Math.Clamp(18 + tier.Length * 7, 47, 100);
+                d.Round(new(134, 16, size, 21), 7, d.C.Soft);
+                d.Label(tier, 134, 15, size, 21, 12, d.C.Text, true, Center, true);
+            }
+            else d.Label("Antigravity", 134, 10, 100, 31, 13, d.C.Text, latin: true);
+            d.Line(d.C.Line, 16, 87, 384, 87);
             return;
         }
 
@@ -115,30 +122,44 @@ internal static partial class DashboardRenderer
 
     private static void Footer(DashCanvas d, Rectangle r, DashboardState s)
     {
-        var tone = s.Status switch
+        var status = s.IsGeminiDevice ? ManualRefreshStatus.None : s.Status;
+        var tone = status switch
         {
+            _ when s.IsGeminiDevice && s.DeviceState == LoadState.Failed => d.C.Danger,
             ManualRefreshStatus.Failure => d.C.Danger,
             ManualRefreshStatus.Success => d.C.Accent,
             _ => d.C.Muted
         };
-        var label = s.Status switch
+        var label = status switch
         {
+            _ when s.IsGeminiDevice => s.DeviceState switch
+            {
+                LoadState.Loading => "正在读取本机 agy 记录…",
+                LoadState.Failed => "本机记录读取失败，请重试",
+                _ when s.Device is { } local => $"本机 agy 记录已刷新  ·  {local.AsOf.LocalDateTime:HH:mm}",
+                _ => "本机 agy  ·  含本机所有账号"
+            },
             ManualRefreshStatus.Failure when s.GeminiIssue is { } problem => $"刷新失败 · {problem.Footer()}",
             ManualRefreshStatus.Failure when s.Snapshot is null => $"刷新失败，请检查 {s.Provider} 登录",
             ManualRefreshStatus.Failure => "刷新失败，已保留上次数据",
+            ManualRefreshStatus.Success when s.IsGemini && (s.CloudUnavailable || s.CloudStale) => "额度已刷新  ·  本机记录读取失败",
             ManualRefreshStatus.Success when s.CloudUnavailable || s.CloudStale => "额度刷新成功  ·  日统计待同步",
             ManualRefreshStatus.Success => $"刷新成功  ·  {s.Snapshot?.ObservedAt.LocalDateTime:HH:mm}",
             ManualRefreshStatus.Refreshing => "正在刷新…",
             _ when s.Page == DashPage.Device => s.DeviceState == LoadState.Loading ?
                 "正在读取本机统计…" : "本机记录  ·  含本机所有账号",
+            _ when s.IsGemini && s.CloudStale && s.ShowCloud => "本机日用量沿用上次记录",
             _ when s.CloudStale && (s.Page == DashPage.Account || s.ShowCloud) => s.Snapshot == null
                 ? "日用量待同步，暂显示上次数据"
                 : $"额度 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm} 更新  ·  日用量沿用上次数据",
             _ when s.GeminiIssue is { } issue => issue.Footer(),
             _ when s.Snapshot == null => "等待首次同步",
+            _ when s.IsGemini && s.QuotaVisible && s.Snapshot.AccountStamp == null =>
+                $"更新于 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm}  ·  曲线仅保留至退出",
             _ => $"更新于 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm}  ·  {DetailsViewModel.IntervalText(s.Interval)}自动刷新"
         };
-        d.Dot(23, r.Y + 24, 3, s.Status == ManualRefreshStatus.Failure ? tone : s.Snapshot == null ? d.C.Muted : d.C.Quota);
+        d.Dot(23, r.Y + 24, 3, tone == d.C.Danger ? tone :
+            (s.IsGeminiDevice ? s.Device == null : s.Snapshot == null) ? d.C.Muted : d.C.Quota);
         d.Label(label, 34, r.Y + 5, 260, 38, 12, tone);
     }
 }

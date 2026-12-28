@@ -17,27 +17,42 @@ public class DashboardRenderTests
     [InlineData(ResolvedTheme.Dark, 1f)]
     [InlineData(ResolvedTheme.Light, .8f)]
     [InlineData(ResolvedTheme.Dark, 1.5f)]
-    public void GeminiCardWorksWithoutCodexControlsAndFitsBothWindows(ResolvedTheme theme, float scale)
+    public void GeminiRendersBothWindowsAndLocalUsageWithoutCodexControls(ResolvedTheme theme, float scale)
     {
-        var dual = Plus with { Benefits = null };
+        var dual = Plus with { Benefits = new("Pro", null, null, null), AccountStamp = "demo", Context = new(Now, 37) };
         using var background = BackgroundSettingsService.LoadDefaultCover(theme == ResolvedTheme.Light);
+        int[] counts = [9, 13, 3, 10, 6, 18, 12, 0, 0, 16, 10, 14, 25, 8, 2, 0, 13, 6, 16, 9, 17, 4, 0, 13, 2, 17, 8, 0, 22, 15];
+        var timeline = new UsageTimeline(LocalUsageRange.Days7, Now, TimeZoneInfo.Utc);
+        var today = DateOnly.FromDateTime(Now.ToOffset(TimeSpan.FromHours(8)).Date);
+        var days = counts.Select((n, i) => new DailyTokenUsage(today.AddDays(i - 29), n * 28980)).ToArray();
+        var history = new AccountUsageHistory(days, new(null, null, null, null, null));
+        for (var i = 23; i < counts.Length; i++)
+            for (var j = 0; j < counts[i]; j++)
+                timeline.Add(new(Guid.NewGuid(), Now.AddDays(i - 29),
+                    j % 4 == 0 ? "gemini-4-neon-medium" : "gemini-3.5-flash",
+                    new TokenTotals(28042, 24800, 938, 0, 28980, 1) { MissingReasoning = true }));
         foreach (var (snapshot, name) in new (QuotaSnapshot?, string)[]
                  { (dual, "Dual"), (Pro, "Weekly"), (null, "Verify") })
         {
-            var state = State(snapshot) with
+            var state = Example(DashPage.Overview, snapshot).WithCloud(history, UsageHistoryRange.Days30) with
             {
                 Provider = QuotaProvider.Gemini,
+                CreditsState = snapshot == dual ? LoadState.Loaded : LoadState.Idle,
+                Credits = snapshot == dual ? new(1250, "Pro") : null,
                 GeminiIssue = snapshot == null ? GeminiIssue.VerifyAccount : null
             };
             var layout = DashboardLayout.Build(state);
-            Assert.Empty(layout.Plots);
+            Assert.Equal(snapshot == null ? [PlotKind.Account] : new[] { PlotKind.Quota, PlotKind.Account },
+                layout.Plots.Select(p => p.Kind));
             Assert.True(layout.Hero.Bottom < layout.Footer.Top);
             Assert.Equal(snapshot?.SecondaryWindow == null ? 130 : 186, layout.Hero.Height);
             Assert.False(layout.Has(DashAction.SignIn));
             Assert.False(layout.Has(DashAction.Account));
-            Assert.False(layout.Has(DashAction.Device));
-            Assert.Equal([DashAction.Theme, DashAction.Pin, DashAction.Close, DashAction.Refresh],
-                layout.Targets.Select(t => t.Action));
+            Assert.True(layout.Has(DashAction.Device));
+            Assert.True(layout.Has(DashAction.Overview));
+            Assert.True(layout.Has(DashAction.CloudQuarter));
+            Assert.Equal(snapshot != null, layout.Has(DashAction.QuotaToday));
+            Assert.Equal(snapshot?.SecondaryWindow != null, layout.Has(DashAction.Weekly));
             foreach (var button in layout.Targets)
             {
                 Assert.False(layout.Hero.IntersectsWith(button.Bounds));
@@ -47,6 +62,30 @@ public class DashboardRenderTests
                 BackgroundSettingsService.DefaultOverlayPercent, usingDefault: true);
             Assert.Equal((int)Math.Round(layout.Height * scale), frame.Height);
             Save(frame, $"Gemini-{name}-{theme}-{scale * 100:0}");
+            if (snapshot != dual) continue;
+            var device = (state with { Page = DashPage.Device }).WithLocal(timeline.Build(false)).SelectDay(5);
+            var map = DashboardLayout.Build(device);
+            Assert.Equal(PlotKind.Device, Assert.Single(map.Plots).Kind);
+            Assert.False(map.Has(DashAction.Account));
+            Assert.Equal(22, device.DisplayedTotals?.Responses);
+            Assert.Equal(days[^2].Tokens, device.DisplayedTotals?.Total);
+            Assert.True(device.DisplayedTotals?.MissingReasoning);
+            using var screen = DashboardRenderer.Render(device, map, theme, scale, background,
+                BackgroundSettingsService.DefaultOverlayPercent, usingDefault: true);
+            using (var g = Graphics.FromImage(screen))
+            using (var d = new DashCanvas(g, DashboardColors.For(theme), scale))
+                DashboardRenderer.Overlay(d, map, device, null, null, new(PlotKind.Device, 5, true), 0);
+            Save(screen, $"Gemini-Device-{theme}-{scale * 100:0}");
+            Assert.Equal(frame.Height, screen.Height);
+            if (scale != 1) continue;
+            using var pair = new Bitmap(frame.Width + screen.Width + 16, frame.Height);
+            using (var g = Graphics.FromImage(pair))
+            {
+                g.Clear(DashboardColors.For(theme).Line);
+                g.DrawImageUnscaled(frame, 0, 0);
+                g.DrawImageUnscaled(screen, frame.Width + 16, 0);
+            }
+            Save(pair, $"Gemini-Preview-{theme}");
         }
     }
 

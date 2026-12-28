@@ -19,16 +19,16 @@ internal static partial class DashboardRenderer
                 d.Label(name, r.X, r.Y - 2, r.Width, r.Height, 14, selected ? c.Accent :
                     hover ? c.Primary : c.Text, selected || hover, Center);
                 if (selected)
-                    d.Round(new(r.X + 27, r.Bottom - 2, r.Width - 54, 3), 1.5f, c.Quota);
+                    d.Round(new(r.X + r.Width / 2 - 32, r.Bottom - 2, 64, 3), 1.5f, c.Quota);
                 return;
             case >= DashAction.ModelFirst and <= DashAction.ModelThird:
                 return; // The row supplies its own value, bar and selection treatment.
             case DashAction.Refresh:
                 d.Round(r, 10, hover ? c.Hover : c.Panel, c.Line);
                 RefreshIconRenderer.Draw(d.G, new(r.X + 12, r.Y + 7, 18, 18),
-                    s.Refreshing ? c.Accent : c.Text, rotation);
-                d.Label(s.Refreshing ? "同步中" : name, r.X + 31, r.Y, 47, r.Height, 12,
-                    s.Refreshing ? c.Accent : c.Primary, true, Center);
+                    s.Busy ? c.Accent : c.Text, rotation);
+                d.Label(s.Busy ? "同步中" : name, r.X + 31, r.Y, 47, r.Height, 12,
+                    s.Busy ? c.Accent : c.Primary, true, Center);
                 return;
             case DashAction.SignIn or DashAction.LocalRetry:
                 d.Round(r, 9, hover ? c.Hover : c.Soft);

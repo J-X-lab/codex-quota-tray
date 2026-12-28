@@ -12,15 +12,15 @@ internal sealed partial class DashboardForm
             case DashAction.Close: Hide(); break;
             case DashAction.Pin: Update(s => s with { Pinned = !s.Pinned }); break;
             case DashAction.Account or DashAction.Device or DashAction.Overview:
-                if (State.IsGemini || State.Page == (DashPage)action) return;
+                if (!LayoutMap.Has(action) || State.Page == (DashPage)action) return;
                 Update(s => s with { Page = (DashPage)action });
+                if (State.IsGemini || action == DashAction.Overview) ClockTick?.Invoke();
                 if (action == DashAction.Device) LoadDevice(State.LocalRange);
-                else if (action == DashAction.Overview) ClockTick?.Invoke();
                 break;
             case DashAction.Refresh:
-                if (State.Refreshing || !State.Refreshable) return;
+                if (State.Busy || !State.Refreshable) return;
                 RefreshDevice();
-                Command?.Invoke(action);
+                if (!State.IsGeminiDevice) Command?.Invoke(action);
                 break;
             case >= DashAction.LocalHour and <= DashAction.LocalToday:
                 LoadDevice((LocalUsageRange)(action - DashAction.LocalHour));
@@ -194,8 +194,8 @@ internal sealed partial class DashboardForm
             case Keys.F5: case Keys.Control | Keys.R: Execute(DashAction.Refresh); break;
             case Keys.Control | Keys.P: Execute(DashAction.Pin); break;
             case Keys.Control | Keys.D1: Execute(DashAction.Overview); break;
-            case Keys.Control | Keys.D2: Execute(DashAction.Account); break;
-            case Keys.Control | Keys.D3: Execute(DashAction.Device); break;
+            case Keys.Control | Keys.D2: Execute(State.IsGemini ? DashAction.Device : DashAction.Account); break;
+            case Keys.Control | Keys.D3 when !State.IsGemini: Execute(DashAction.Device); break;
             case Keys.Tab:
             case Keys.Shift | Keys.Tab:
                 StepFocus(key == Keys.Tab ? 1 : -1); break;
@@ -253,6 +253,7 @@ internal sealed partial class DashboardForm
         DashPage.Device when state.Device is not { Totals.Responses: > 0 } => "暂无可用的本机记录",
         DashPage.Account => $"账号统计，区间 Token {state.Cloud.Total:N0}",
         DashPage.Device when state.SelectedModel is { } model => $"{model.Model}，区间 Token {model.Totals.Total:N0}",
+        DashPage.Device when state.IsGemini => $"本机 Antigravity，区间 Token {state.Device?.Totals.Total:N0}",
         DashPage.Device => $"本机全部账号，区间 Token {state.Device?.Totals.Total:N0}",
         _ => DetailsViewModel.Create(state.Snapshot, state.Status, TimeZoneInfo.Local,
             state.Interval, state.Provider, state.GeminiIssue?.Title()).TooltipText

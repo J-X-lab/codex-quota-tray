@@ -49,7 +49,7 @@ internal sealed class DashboardLayout
         {
             DashPage.Account => layout.Account(state, target),
             DashPage.Device => layout.Device(state, target),
-            _ => layout.Overview(state, state.ShowQuota && state.ShowCloud ? target - natural : 0)
+            _ => layout.Overview(state, state.QuotaVisible && state.ShowCloud ? target - natural : 0)
         };
         layout.Height = end + 48;
         layout.Button(DashAction.Refresh, 298, end + 8, 84, 32, "刷新");
@@ -61,23 +61,28 @@ internal sealed class DashboardLayout
         _targets.Add(new(DashAction.Theme, ThemeBounds, "切换深浅主题"));
         Button(DashAction.Pin, 318, 10, 32, 32, s.Pinned ? "取消固定" : "固定面板", s.Pinned);
         Button(DashAction.Close, 354, 10, 32, 32, "关闭");
-        if (s.IsGemini) return;
+        if (s.IsGemini)
+        {
+            Button(DashAction.Overview, 16, 51, 184, 36, "额度概览", s.Page == DashPage.Overview);
+            Button(DashAction.Device, 200, 51, 184, 36, "本机分析", s.Page == DashPage.Device);
+            return;
+        }
         Button(DashAction.Overview, 14, 51, 118, 36, "额度概览", s.Page == DashPage.Overview);
         Button(DashAction.Account, 141, 51, 118, 36, "账号统计", s.Page == DashPage.Account);
         Button(DashAction.Device, 268, 51, 118, 36, "本机分析", s.Page == DashPage.Device);
     }
 
     private static int ExtrasHeight(DashboardState s) =>
-        30 * ((s.HasVoucher || s.ExpiredBatch ? 1 : 0) + (s.Snapshot?.Benefits?.CreditBalance > 0 ? 1 : 0));
+        30 * ((s.HasVoucher || s.ExpiredBatch ? 1 : 0) + (s.Snapshot?.Benefits?.CreditBalance > 0 ? 1 : 0) +
+            (s.RecentContext != null ? 1 : 0) + (s.ShowGeminiCredits ? 1 : 0));
 
     internal static Size OverviewSize(bool dual) => new(Width - 32, dual ? 186 : 130);
 
     private int Overview(DashboardState s, int padding)
     {
-        var y = s.IsGemini ? 56 : 101;
+        var y = 101;
         Hero = new(new Point(16, y), OverviewSize(s.Snapshot?.SecondaryWindow != null));
-        if (s.IsGemini) return Hero.Bottom + 6;
-        if (s.Snapshot is null)
+        if (!s.IsGemini && s.Snapshot is null)
             Button(DashAction.SignIn, 162, y + 80, 120, 30, "登录 Codex");
         y = Hero.Bottom;
         if (s.HasExtras)
@@ -85,7 +90,7 @@ internal sealed class DashboardLayout
             Extras = new(16, y + 6, Width - 32, ExtrasHeight(s));
             y = Extras.Bottom;
         }
-        if (s.ShowQuota)
+        if (s.QuotaVisible)
         {
             y += 10;
             if (s.Selection.CanSwitch)

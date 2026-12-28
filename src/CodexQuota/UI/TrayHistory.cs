@@ -11,21 +11,26 @@ public sealed partial class TrayApplicationContext
     private long _trendGeneration;
     private QuotaHistoryTrend _trend = new([], null, 0, 0);
     private PlotSeries _quotaPlot = PlotSeries.Empty;
+    private readonly QuotaHistoryService _geminiHistory;
+    private QuotaHistoryService _geminiSession = new(TimeProvider.System);
+    private QuotaHistoryService ActiveHistory => !IsGemini ? _history :
+        _snapshot?.AccountStamp == null ? _geminiSession : _geminiHistory;
+    private string? HistoryKey => IsGemini ? _snapshot?.AccountStamp ?? "agy-session" : _accountKey;
     private QuotaHistoryWindowSelection Selection =>
         QuotaHistoryWindowSelector.Resolve(_snapshot, _settings.QuotaWindowMode);
 
     private void RecordSnapshot()
     {
-        if (IsGemini || _accountKey == null || _snapshot == null) return;
+        if (HistoryKey is not { } key || _snapshot == null) return;
         _records.RemoveAll(t => t.IsCompleted);
-        _records.Add(WriteAsync(_accountKey, _snapshot, _session));
+        _records.Add(WriteAsync(ActiveHistory, key, _snapshot, _session));
     }
 
-    private async Task WriteAsync(string key, QuotaSnapshot snapshot, int session)
+    private async Task WriteAsync(QuotaHistoryService history, string key, QuotaSnapshot snapshot, int session)
     {
         try
         {
-            await _history.RecordAsync(key, snapshot).ConfigureAwait(false);
+            await history.RecordAsync(key, snapshot).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -37,6 +42,12 @@ public sealed partial class TrayApplicationContext
     private void OnClock()
     {
         if (Dashboard?.State.Page == DashPage.Overview) RefreshTrend();
+        else CancelTrend();
+        if (IsGemini)
+        {
+            RefreshGeminiDays();
+            RefreshCredits();
+        }
     }
 
     private void ClearTrend()
@@ -58,9 +69,9 @@ public sealed partial class TrayApplicationContext
 
     private async void RefreshTrend()
     {
-        if (IsGemini || !PanelVisible || _shuttingDown || !_settings.ShowQuotaHistory ||
+        if (!PanelVisible || _shuttingDown || !_settings.ShowQuotaHistory ||
             Dashboard?.State.Page is DashPage.Account or DashPage.Device ||
-            string.IsNullOrEmpty(_accountKey) || Selection.WindowDurationMinutes is not > 0) return;
+            HistoryKey is not { Length: > 0 } key || Selection.WindowDurationMinutes is not > 0) return;
         CancelTrend();
         var generation = _trendGeneration;
         var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -72,7 +83,7 @@ public sealed partial class TrayApplicationContext
             ? panel.State.QuotaPlot.Points[probe.Index].Key : null;
         try
         {
-            var trend = await _history.GetTrendAsync(_accountKey, range, now, TimeZoneInfo.Local,
+            var trend = await ActiveHistory.GetTrendAsync(key, range, now, TimeZoneInfo.Local,
                 duration, cancellationToken: request.Token, pinnedUtcTicks: pinned).ConfigureAwait(false);
             var (start, end) = QuotaHistoryService.GetRange(range, now, TimeZoneInfo.Local);
             var series = PlotSeries.Quota(trend, start, end, range.ChartTimeZone(TimeZoneInfo.Local));

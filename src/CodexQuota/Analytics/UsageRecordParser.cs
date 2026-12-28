@@ -98,7 +98,7 @@ internal static class UsageRecordParser
         return true;
     }
 
-    private static string ReadModel(JsonElement payload)
+    internal static string ReadModel(JsonElement payload)
     {
         var name = Get(payload, "model", JsonValueKind.String, out var item) ? item.GetString() : null;
         return name is { Length: > 0 and <= MaxModelLength } &&
@@ -106,7 +106,7 @@ internal static class UsageRecordParser
             ? name : "未知模型";
     }
 
-    private static bool Count(JsonElement usage, string name, out long tokens, bool optional = false)
+    internal static bool Count(JsonElement usage, string name, out long tokens, bool optional = false)
     {
         tokens = 0;
         if (!usage.TryGetProperty(name, out var value))
