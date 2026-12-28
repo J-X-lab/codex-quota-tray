@@ -47,6 +47,22 @@ internal static partial class DashboardRenderer
 
     private static void Header(DashCanvas d, DashboardState s)
     {
+        if (s.IsGemini)
+        {
+            d.Round(new(17, 13, 27, 27), 8, d.C.Dark ? Rgb(0x303556) : Rgb(0x212D55));
+            using var star = new GraphicsPath();
+            star.AddBezier(30, 17, 31, 23, 33, 25, 40, 26);
+            star.AddBezier(40, 26, 33, 27, 31, 29, 30, 36);
+            star.AddBezier(30, 36, 29, 29, 27, 27, 21, 26);
+            star.AddBezier(21, 26, 27, 25, 29, 23, 30, 17);
+            using var fill = new LinearGradientBrush(new Point(22, 20), new Point(38, 32),
+                Rgb(0x64D6FF), Rgb(0xC6A0FF));
+            d.G.FillPath(fill, star);
+            d.Label("Gemini", 53, 8, 78, 34, 19, d.C.Primary, true, latin: true);
+            d.Label("Antigravity", 134, 10, 100, 31, 13, d.C.Text, latin: true);
+            return;
+        }
+
         d.Round(new(17, 13, 27, 27), 8, d.C.Dark ? Rgb(0x254039) : Rgb(0x153B38));
         d.Line(Mint, 24, 22, 28, 26, 2);
         d.Line(Mint, 28, 26, 24, 30, 2);
@@ -107,7 +123,8 @@ internal static partial class DashboardRenderer
         };
         var label = s.Status switch
         {
-            ManualRefreshStatus.Failure when s.Snapshot is null => "刷新失败，请检查 Codex 登录",
+            ManualRefreshStatus.Failure when s.GeminiIssue is { } problem => $"刷新失败 · {problem.Footer()}",
+            ManualRefreshStatus.Failure when s.Snapshot is null => $"刷新失败，请检查 {s.Provider} 登录",
             ManualRefreshStatus.Failure => "刷新失败，已保留上次数据",
             ManualRefreshStatus.Success when s.CloudUnavailable || s.CloudStale => "额度刷新成功  ·  日统计待同步",
             ManualRefreshStatus.Success => $"刷新成功  ·  {s.Snapshot?.ObservedAt.LocalDateTime:HH:mm}",
@@ -117,6 +134,7 @@ internal static partial class DashboardRenderer
             _ when s.CloudStale && (s.Page == DashPage.Account || s.ShowCloud) => s.Snapshot == null
                 ? "日用量待同步，暂显示上次数据"
                 : $"额度 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm} 更新  ·  日用量沿用上次数据",
+            _ when s.GeminiIssue is { } issue => issue.Footer(),
             _ when s.Snapshot == null => "等待首次同步",
             _ => $"更新于 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm}  ·  {DetailsViewModel.IntervalText(s.Interval)}自动刷新"
         };

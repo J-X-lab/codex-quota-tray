@@ -21,6 +21,7 @@ public sealed class AppSettingsService
     private readonly IAppSettingsStore _store;
 
     public TimeSpan RefreshInterval { get; private set; }
+    public QuotaProvider Provider { get; private set; }
 
     public AppThemeMode ThemeMode { get; private set; }
 
@@ -45,6 +46,7 @@ public sealed class AppSettingsService
         ArgumentNullException.ThrowIfNull(store);
         _store = store;
         RefreshInterval = ReadRefreshInterval();
+        Provider = ParseEnum(ReadSafely("QuotaProvider"), QuotaProvider.Codex);
         ThemeMode = ParseEnum(ReadSafely("ThemeMode"), AppThemeMode.FollowSystem);
         ShowUsageHistory = ReadBoolean("ShowUsageHistory", defaultValue: true);
         ClassicLayout = ReadBoolean("ClassicLayout", defaultValue: false);
@@ -72,6 +74,12 @@ public sealed class AppSettingsService
         }
         Write("RefreshInterval", ((int)value.TotalSeconds).ToString(CultureInfo.InvariantCulture));
         RefreshInterval = value;
+    }
+
+    public void SetProvider(QuotaProvider value)
+    {
+        WriteEnum("QuotaProvider", value);
+        Provider = value;
     }
 
     public void SetThemeMode(AppThemeMode value)

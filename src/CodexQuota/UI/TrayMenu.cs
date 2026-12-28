@@ -17,12 +17,18 @@ public sealed partial class TrayApplicationContext
     private readonly ToolStripMenuItem _exitMenuItem = new("退出");
     private readonly ToolStripMenuItem _windows = new("额度窗口");
     private readonly ToolStripMenuItem _quotaStyles = new("额度样式");
+    private readonly ToolStripMenuItem _charts = new("概览图表");
     private readonly Dictionary<ToolStripMenuItem, Func<bool>> _checks = [];
 
     private void CreateMenu()
     {
         _menu.Opening += (_, _) => SyncMenu();
         _loginMenuItem.Click += async (_, _) => await LoginAsync();
+        var providers = new ToolStripMenuItem("额度来源");
+        _menu.Items.Add(providers);
+        foreach (var provider in Enum.GetValues<QuotaProvider>())
+            Toggle(providers.DropDownItems, provider.ToString(), () => _settings.Provider == provider,
+                () => SwitchProvider(provider), false);
         var interval = new ToolStripMenuItem("刷新间隔");
         _menu.Items.Add(interval);
         foreach (var value in AppSettingsService.SupportedRefreshIntervals)
@@ -31,7 +37,7 @@ public sealed partial class TrayApplicationContext
             Toggle(interval.DropDownItems, text, () => value == _settings.RefreshInterval, () =>
             {
                 _settings.SetRefreshInterval(value);
-                _scheduler.SetRefreshInterval(value);
+                ActiveScheduler.SetRefreshInterval(value);
             });
         }
         var appearance = new ToolStripMenuItem("外观");
@@ -65,9 +71,8 @@ public sealed partial class TrayApplicationContext
 
     private void CreateChartMenus()
     {
-        var charts = new ToolStripMenuItem("概览图表");
-        _menu.Items.Add(charts);
-        var items = charts.DropDownItems;
+        _menu.Items.Add(_charts);
+        var items = _charts.DropDownItems;
         Toggle(items, "额度曲线", () => _settings.ShowQuotaHistory, () =>
         {
             _settings.SetShowQuotaHistory(!_settings.ShowQuotaHistory);
@@ -97,8 +102,10 @@ public sealed partial class TrayApplicationContext
 
     private void SyncChartOptions()
     {
-        var quota = _settings.ClassicLayout && _settings.ShowQuotaHistory;
-        var tokens = _settings.ClassicLayout && _settings.ShowUsageHistory;
+        _charts.Visible = !IsGemini;
+        _loginMenuItem.Visible = !IsGemini;
+        var quota = !IsGemini && _settings.ClassicLayout && _settings.ShowQuotaHistory;
+        var tokens = !IsGemini && _settings.ClassicLayout && _settings.ShowUsageHistory;
         _windows.Visible = quota && Selection.CanSwitch;
         _quotaRanges.Visible = quota;
         _tokenRanges.Visible = tokens;
@@ -166,7 +173,7 @@ public sealed partial class TrayApplicationContext
 
     private void ApplyChartVisibility()
     {
-        Classic?.ConfigureCharts(_settings.ShowUsageHistory, _settings.ShowQuotaHistory);
+        Classic?.ConfigureCharts(!IsGemini && _settings.ShowUsageHistory, !IsGemini && _settings.ShowQuotaHistory);
         if (_settings.ShowQuotaHistory) RefreshTrend();
         else CancelTrend();
     }

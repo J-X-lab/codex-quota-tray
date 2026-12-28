@@ -61,6 +61,7 @@ internal sealed class DashboardLayout
         _targets.Add(new(DashAction.Theme, ThemeBounds, "切换深浅主题"));
         Button(DashAction.Pin, 318, 10, 32, 32, s.Pinned ? "取消固定" : "固定面板", s.Pinned);
         Button(DashAction.Close, 354, 10, 32, 32, "关闭");
+        if (s.IsGemini) return;
         Button(DashAction.Overview, 14, 51, 118, 36, "额度概览", s.Page == DashPage.Overview);
         Button(DashAction.Account, 141, 51, 118, 36, "账号统计", s.Page == DashPage.Account);
         Button(DashAction.Device, 268, 51, 118, 36, "本机分析", s.Page == DashPage.Device);
@@ -73,8 +74,9 @@ internal sealed class DashboardLayout
 
     private int Overview(DashboardState s, int padding)
     {
-        var y = 101;
+        var y = s.IsGemini ? 56 : 101;
         Hero = new(new Point(16, y), OverviewSize(s.Snapshot?.SecondaryWindow != null));
+        if (s.IsGemini) return Hero.Bottom + 6;
         if (s.Snapshot is null)
             Button(DashAction.SignIn, 162, y + 80, 120, 30, "登录 Codex");
         y = Hero.Bottom;

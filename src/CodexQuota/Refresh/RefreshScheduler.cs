@@ -35,6 +35,7 @@ public sealed class RefreshScheduler : IAsyncDisposable
     }
 
     public event EventHandler<RefreshStateChangedEventArgs>? RefreshStateChanged;
+    internal event Action<RefreshOutcome>? RefreshCompleted;
 
     public TimeSpan RefreshInterval =>
         TimeSpan.FromTicks(Interlocked.Read(ref _refreshIntervalTicks));
@@ -133,8 +134,10 @@ public sealed class RefreshScheduler : IAsyncDisposable
 
         try
         {
-            return await _coordinator.RefreshAsync(trigger, cancellationToken)
+            var outcome = await _coordinator.RefreshAsync(trigger, cancellationToken)
                 .ConfigureAwait(false);
+            RefreshCompleted?.Invoke(outcome);
+            return outcome;
         }
         finally
         {

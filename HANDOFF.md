@@ -1,10 +1,10 @@
 # Codex Quota Tray 交接说明
 
-更新日期：2026-12-25
+更新日期：2026-12-28
 
 ## 1. 项目概览
 
-这是一个 .NET 8 WinForms 托盘程序，在 Windows 任务栏右侧直接显示 Codex 主额度的剩余百分比。程序通过本机 Codex `app-server` 读取账号额度和使用历史，不会发起模型对话，因此正常刷新不会消耗模型 token。
+这是一个 .NET 8 WinForms 托盘程序，在 Windows 任务栏右侧显示当前服务的剩余额度百分比。通过 Codex `app-server` 读取 Codex 额度和使用历史，或通过 `agy usage --json` 查询 Antigravity 的 Gemini 编程额度。正常刷新不发起模型对话。
 
 当前项目面向 `win-x64`。本地 `dist` 目录不纳入 Git，当前发布版本为：
 
@@ -12,10 +12,12 @@
 
 v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样以及 Pro 的单周额度适配。历史构建保存在本地 `artifacts` 目录。后续未经用户明确要求发布，不要覆盖当前版本。
 
-当前源码为 **v2.0 Preview 15**。运行 `scripts\preview.ps1` 后，.NET 8 依赖版位于 `artifacts\v2-preview\CodexQuota-net8-x64-v2.0-preview.15.exe`。预览与正式程序共享单实例、注册表、背景、登录态和历史文件。预览程序不修改 Windows 启动项。通过托盘菜单“外观 → 经典布局”可恢复旧版表现。使用方式与快捷键见 README。
+当前预览版为 **v2.0 Preview 16**，新增 Gemini 编程额度支持。预览与正式程序共享单实例、注册表、背景、登录态和历史文件。预览程序不修改 Windows 启动项。通过托盘菜单“外观 → 经典布局”可恢复旧版表现。使用方式与快捷键见 README。
 
 ## 2. 当前功能
 
+- 默认和经典布局都只在托盘右键菜单“额度来源”中切换 Codex 和 Gemini。主界面标题只显示当前服务，不提供切换按钮。设置项 `QuotaProvider` 缺省为 Codex。只有当前服务定时查询，切换时取消上一轮等待、清除主卡和账号状态。
+- Gemini 用 Antigravity CLI 1.5.22 及以上版本的 `usage --json` 读取 Gemini 模型组。主额度优先显示 5 小时，只有周额度时直接显示周额度。没有可靠的账号标识时不写入额度历史。Gemini 模式隐藏 Codex 专属的登录、账号统计、图表和本机分析。不要通过额度窗口推断付费套餐。
 - 默认面板分为额度概览、账号统计、本机分析。支持固定、深浅主题、悬停/锁定读数、键盘切页和逐点查看、模型筛选和辅助功能按钮。开启动画时，概览与两个分析页在默认布局下固定标签和底栏位置。
 - 重置券数量取服务端 `availableCount`，有效明细用于计算最早到期时间。同一账号在券数未变且暂缺明细时保留上次确认的未过期时间。有新明细时以新明细为准，切换账号、券数变化或到期后不沿用旧时间。没有真实积分或券时隐藏对应行。只读展示，不消费券。
 - 额度概览左侧显示可用比例，右侧分三行显示额度名称、倒计时和重置时间。主卡不显示已用比例或用量进度比较，历史曲线仍可查看已用比例。
@@ -54,7 +56,7 @@ v1.1 已包含 Plus 的 5 小时和周额度曲线切换、双窗口独立采样
 ## 3. 关键用户决定
 
 - 不使用 Superpowers；后续开发也不要启用或生成 Superpowers 流程文件。
-- 只显示主额度，不显示 Spark。
+- Codex 只显示主额度，不显示 Spark。Gemini 不混入 Antigravity 的第三方模型额度。
 - 自动刷新失败必须静默，不能弹窗或托盘提醒。
 - 手动刷新必须明确显示成功或失败。
 - 两种布局均已移除预计到期和充值日期设置；不读写旧日期，不影响重置券的真实到期时间。
@@ -87,6 +89,7 @@ Codex app-server 方法：
 ## 5. 主要代码位置
 
 - `src\CodexQuota\Program.cs`：依赖装配和程序入口。
+- `src\CodexQuota\Antigravity\` 负责运行官方用量命令、解析 `command.data.groups[].buckets[]` 和归类错误。`UI\TrayProviders.cs` 负责切换服务、调度和刷新反馈。不要记录 CLI 原始输出、账号验证链接或登录凭据。
 - `src\CodexQuota\UI\Tray*.cs`：托盘外壳，异步刷新、账号代际、登录、采样、主题和窗口显示流程。
 - `src\CodexQuota\UI\Dashboard\`：面板状态、布局与命中区、分层绘制、动画和无障碍；页面只在打开详情时创建。
 - `src\CodexQuota\Analytics\`：本机受限增量读取、分桶、去重和模型明细。
@@ -125,7 +128,7 @@ Codex app-server 方法：
 dotnet test .\CodexQuota.sln -c Release -p:NuGetAudit=false
 ```
 
-Preview 15 已通过 Release 全量 556 项测试，覆盖文字阴影开关在 100%、125%、150% 和 200% 缩放下的重绘。更新测试使用模拟 Git、HTTP 返回和隔离文件。托盘使用内存替身，涉及焦点的 WinForms 测试在 Desktop 集合内串行执行，不要在同一桌面并行跑多份测试进程。单实例用例需要正常的 Windows 命名管道权限。
+Preview 16 已通过 Release 全量 578 项测试。Gemini 周额度、双窗口和服务切换使用模拟数据验证，真实付费账号尚未验证。测试覆盖面板收起时切换、重复选择和快速切换，以及文字阴影开关在 100%、125%、150% 和 200% 缩放下的重绘。更新测试使用模拟 Git、HTTP 返回和隔离文件。托盘使用内存替身，涉及焦点的 WinForms 测试在 Desktop 集合内串行执行，不要在同一桌面并行跑多份测试进程。单实例用例需要正常的 Windows 命名管道权限。
 
 ```powershell
 # 生成 v2.0 预览单文件，已有同名预览时拒绝覆盖
@@ -157,8 +160,8 @@ winget install Microsoft.DotNet.DesktopRuntime.8
 1. 克隆 `https://github.com/J-X-lab/codex-quota-tray.git`，或复制本地项目文件夹。
 2. 从 GitHub 克隆后，按第 7 节构建程序。已有本地发布版时可直接使用。
 3. 当前 `dist` 版本需先安装 Desktop Runtime。
-4. 确保已安装并登录 Codex CLI、Windows Codex 桌面版或官方 Codex VS Code/Cursor 插件。
-5. 如果仍未登录，使用托盘右键菜单“账号登录…”。
+4. 使用 Codex 时，确保已安装并登录 Codex CLI、Windows Codex 桌面版或官方 Codex VS Code/Cursor 插件。也可使用托盘右键菜单“账号登录…”。
+5. 使用 Gemini 时，安装 Antigravity CLI，运行 `agy` 登录并通过 `agy usage` 确认账号状态，右键托盘选择“额度来源 → Gemini”。
 6. 第一次运行只启动一个 EXE；不要同时启动便携版和依赖版。
 7. 右键托盘图标选择“外观 → 背景图设置…”可更换图片、在预览上拖动和缩放封面，或调节暗度和经典蒙层。
 

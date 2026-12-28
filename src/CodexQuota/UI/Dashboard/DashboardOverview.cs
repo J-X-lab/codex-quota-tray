@@ -22,14 +22,15 @@ internal static partial class DashboardRenderer
         var y = layout.Hero.Y;
         const int left = 161;
         const int clockWidth = 20;
-        var vm = q == null ? null : DetailsViewModel.Create(q, s.Status, TimeZoneInfo.Local);
-        var name = vm?.PrimaryWindowName ?? "正在等待额度";
-        if (!name.EndsWith("额度", StringComparison.Ordinal)) name += "额度";
+        var vm = q == null ? null : DetailsViewModel.Create(q, s.Status, TimeZoneInfo.Local, s.Interval, s.Provider);
+        var name = vm?.PrimaryWindowName ?? s.GeminiIssue?.Title() ?? "正在等待额度";
+        if (vm != null && !name.EndsWith("额度", StringComparison.Ordinal)) name += "额度";
         ReadoutLine title = vm == null
-            ? new(name, new(162, y + 17, 200, 30), 18, true)
+            ? new(name, new(162, y + (s.IsGemini ? 31 : 17), 209, 30), 18, true)
             : new(name, new(left, y + 20, 206, 24), 14, true);
         ReadoutLine countdown = q switch
         {
+            null when s.IsGemini => new(s.GeminiIssue?.Hint() ?? "正在读取 Antigravity 额度", new(162, y + 68, 209, 22), 13),
             null => new("请确认本机 Codex 已登录", new(162, y + 48, 208, 22), 13),
             { ResetsAt: null } => new("重置时间待同步", new(left, y + 52, 206, 38), 18, true),
             _ => new(DashText.Countdown(q.ResetsAt, s.Now), new(left - 1, y + 44, 206, 38), 23, true)

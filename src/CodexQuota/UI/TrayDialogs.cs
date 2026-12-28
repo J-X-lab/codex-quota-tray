@@ -54,18 +54,21 @@ public sealed partial class TrayApplicationContext
 
     private async Task LoginAsync()
     {
-        if (_loginInProgress || _shuttingDown) return;
+        if (_loginInProgress || _shuttingDown || IsGemini) return;
         _loginInProgress = true;
         _loginMenuItem.Enabled = false;
         _panel?.Hide();
         AccountLoginSession? session = null;
         try
         {
-            session = await _authSource.StartChatGptLoginAsync(_lifetime.Token);
+            var token = _providerRun.Token;
+            session = await _authSource.StartChatGptLoginAsync(token);
+            token.ThrowIfCancellationRequested();
             Process.Start(new ProcessStartInfo(session.AuthorizationUri.AbsoluteUri) { UseShellExecute = true });
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(5));
             var result = await session.Completion.WaitAsync(timeout.Token);
+            token.ThrowIfCancellationRequested();
             if (!result.Succeeded)
             {
                 NotifyLogin("登录未完成，请重试。");
@@ -87,7 +90,7 @@ public sealed partial class TrayApplicationContext
                 try { await _authSource.CancelLoginAsync(session.LoginId, _lifetime.Token); }
                 catch (Exception) { /* The original login error is shown below. */ }
             }
-            if (!_shuttingDown)
+            if (!_shuttingDown && !IsGemini)
                 NotifyLogin(ex is OperationCanceledException ? "登录等待超时，请重试。" : "登录失败，请检查网络和 Codex 登录状态。");
         }
         finally

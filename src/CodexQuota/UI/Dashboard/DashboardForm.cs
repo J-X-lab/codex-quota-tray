@@ -120,10 +120,13 @@ internal sealed partial class DashboardForm : Form
     {
         if (IsDisposed || Disposing) return;
         var next = update(State);
+        if (next.IsGemini && next.Page != DashPage.Overview) next = next with { Page = DashPage.Overview };
         if (next == State) return;
+        var changedProvider = next.Provider != State.Provider;
+        if (changedProvider) Text = AccessibleName = $"{next.Provider} 额度";
         var newMinute = State.Now.ToUnixTimeSeconds() / 60 != next.Now.ToUnixTimeSeconds() / 60;
         var changedPage = State.Page != next.Page;
-        if (changedPage)
+        if (changedPage || changedProvider)
         {
             CancelDevice();
             FocusAction = null;
@@ -131,7 +134,7 @@ internal sealed partial class DashboardForm : Form
             Cursor = Cursors.Default;
             _tips.SetToolTip(this, null);
         }
-        var changedAccount = State.Snapshot?.AccountStamp != next.Snapshot?.AccountStamp ||
+        var changedAccount = changedProvider || State.Snapshot?.AccountStamp != next.Snapshot?.AccountStamp ||
             State.Snapshot != null && next.Snapshot == null;
         if (next.SelectedDay != null && (changedPage || changedAccount || next.Device == null))
             next = next.SelectDay(null);

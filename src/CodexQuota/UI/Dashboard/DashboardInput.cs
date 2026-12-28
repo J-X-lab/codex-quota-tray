@@ -12,7 +12,7 @@ internal sealed partial class DashboardForm
             case DashAction.Close: Hide(); break;
             case DashAction.Pin: Update(s => s with { Pinned = !s.Pinned }); break;
             case DashAction.Account or DashAction.Device or DashAction.Overview:
-                if (State.Page == (DashPage)action) return;
+                if (State.IsGemini || State.Page == (DashPage)action) return;
                 Update(s => s with { Page = (DashPage)action });
                 if (action == DashAction.Device) LoadDevice(State.LocalRange);
                 else if (action == DashAction.Overview) ClockTick?.Invoke();
@@ -254,6 +254,7 @@ internal sealed partial class DashboardForm
         DashPage.Account => $"账号统计，区间 Token {state.Cloud.Total:N0}",
         DashPage.Device when state.SelectedModel is { } model => $"{model.Model}，区间 Token {model.Totals.Total:N0}",
         DashPage.Device => $"本机全部账号，区间 Token {state.Device?.Totals.Total:N0}",
-        _ => DetailsViewModel.Create(state.Snapshot, state.Status, TimeZoneInfo.Local).TooltipText
+        _ => DetailsViewModel.Create(state.Snapshot, state.Status, TimeZoneInfo.Local,
+            state.Interval, state.Provider, state.GeminiIssue?.Title()).TooltipText
     };
 }

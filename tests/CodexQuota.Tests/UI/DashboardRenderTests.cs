@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using CodexQuota.Analytics;
+using CodexQuota.Antigravity;
 using CodexQuota.Domain;
 using CodexQuota.SystemIntegration;
 using CodexQuota.UI;
@@ -11,6 +12,44 @@ namespace CodexQuota.Tests.UI;
 
 public class DashboardRenderTests
 {
+    [Theory]
+    [InlineData(ResolvedTheme.Light, 1f)]
+    [InlineData(ResolvedTheme.Dark, 1f)]
+    [InlineData(ResolvedTheme.Light, .8f)]
+    [InlineData(ResolvedTheme.Dark, 1.5f)]
+    public void GeminiCardWorksWithoutCodexControlsAndFitsBothWindows(ResolvedTheme theme, float scale)
+    {
+        var dual = Plus with { Benefits = null };
+        using var background = BackgroundSettingsService.LoadDefaultCover(theme == ResolvedTheme.Light);
+        foreach (var (snapshot, name) in new (QuotaSnapshot?, string)[]
+                 { (dual, "Dual"), (Pro, "Weekly"), (null, "Verify") })
+        {
+            var state = State(snapshot) with
+            {
+                Provider = QuotaProvider.Gemini,
+                GeminiIssue = snapshot == null ? GeminiIssue.VerifyAccount : null
+            };
+            var layout = DashboardLayout.Build(state);
+            Assert.Empty(layout.Plots);
+            Assert.True(layout.Hero.Bottom < layout.Footer.Top);
+            Assert.Equal(snapshot?.SecondaryWindow == null ? 130 : 186, layout.Hero.Height);
+            Assert.False(layout.Has(DashAction.SignIn));
+            Assert.False(layout.Has(DashAction.Account));
+            Assert.False(layout.Has(DashAction.Device));
+            Assert.Equal([DashAction.Theme, DashAction.Pin, DashAction.Close, DashAction.Refresh],
+                layout.Targets.Select(t => t.Action));
+            foreach (var button in layout.Targets)
+            {
+                Assert.False(layout.Hero.IntersectsWith(button.Bounds));
+                Assert.DoesNotContain(layout.Targets, b => b != button && b.Bounds.IntersectsWith(button.Bounds));
+            }
+            using var frame = DashboardRenderer.Render(state, layout, theme, scale, background,
+                BackgroundSettingsService.DefaultOverlayPercent, usingDefault: true);
+            Assert.Equal((int)Math.Round(layout.Height * scale), frame.Height);
+            Save(frame, $"Gemini-{name}-{theme}-{scale * 100:0}");
+        }
+    }
+
     [Theory]
     [InlineData(7, false, 1f)]
     [InlineData(7, true, 2f)]

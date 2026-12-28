@@ -27,18 +27,12 @@ public sealed partial class TrayApplicationContext
     private int _manualRequest;
     private int _session;
 
-    private async Task RunSchedulerAsync(CancellationToken token)
-    {
-        try { await _scheduler.RunAsync(token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-    }
-
     private void OnSnapshotChanged(object? sender, QuotaSnapshot snapshot)
     {
         var session = Volatile.Read(ref _session);
         Post(() =>
         {
-            if (session != _session && (snapshot.AccountStamp == null || snapshot.AccountStamp != _identityStamp)) return;
+            if (IsGemini || session != _session && (snapshot.AccountStamp == null || snapshot.AccountStamp != _identityStamp)) return;
             if (_signedOut)
             {
                 // An external re-login can change the account without sending an update to this process.
@@ -71,6 +65,7 @@ public sealed partial class TrayApplicationContext
 
     private void OnAccountChanged(bool signedIn) => Post(() =>
     {
+        if (IsGemini) return;
         _signedOut = !signedIn;
         ResetSession();
         _refreshOnSignIn = signedIn && !_loginInProgress;
@@ -112,7 +107,6 @@ public sealed partial class TrayApplicationContext
     private void StartTimers()
     {
         _usageTimer.Tick += (_, _) => RequestProfile();
-        _usageTimer.Start();
         _feedbackTimer.Tick += (_, _) =>
         {
             _feedbackTimer.Stop();
@@ -123,7 +117,7 @@ public sealed partial class TrayApplicationContext
 
     private void RequestProfile(bool identityOnly = false)
     {
-        if (_shuttingDown) return;
+        if (_shuttingDown || IsGemini) return;
         if (_profilePending)
         {
             // Legacy servers may return the quota after account/read but before usage/read.
@@ -222,40 +216,33 @@ public sealed partial class TrayApplicationContext
         {
             _refreshOnSignIn = false;
             if (_snapshot == null && _signInRefresh.IsCompleted)
-                _signInRefresh = SyncSignedInQuotaAsync(_lifetime.Token);
+                _signInRefresh = SyncSignedInQuotaAsync(_providerRun.Token);
         }
         if (!syncUsage) FinishProfile(syncUsage: false);
         ApplyView();
     }
 
-    private void OnRefreshStateChanged(object? sender, RefreshStateChangedEventArgs e)
-    {
-        Post(() =>
-        {
-            _refreshing = e.IsRefreshing;
-            if (!PanelVisible) return;
-            Dashboard?.Update(s => s with { Refreshing = _refreshing });
-            Classic?.SetRefreshing(_refreshing);
-        });
-    }
-
     private async void OnClassicRefresh(object? sender, EventArgs e) => await RefreshManuallyAsync();
 
-    private async Task RefreshManuallyAsync()
+    private Task RefreshManuallyAsync()
     {
-        if (_manualStatus == ManualRefreshStatus.Refreshing || _shuttingDown) return;
+        if (_refreshing || _manualStatus == ManualRefreshStatus.Refreshing || _shuttingDown) return Task.CompletedTask;
         _feedbackTimer.Stop();
         _manualStatus = ManualRefreshStatus.Refreshing;
         RequestProfile();
         if (PanelVisible) UpdatePanel();
         else ShowDetailsCore();
-        var request = ++_manualRequest;
+        return _manualTask = RefreshSourceAsync(++_manualRequest, _providerRun.Token);
+    }
+
+    private async Task RefreshSourceAsync(int request, CancellationToken token)
+    {
         try
         {
-            var outcome = await _scheduler.RefreshManualAsync(_lifetime.Token).ConfigureAwait(false);
+            var outcome = await ActiveScheduler.RefreshManualAsync(token).ConfigureAwait(false);
             Post(() => CompleteManualRefresh(request, outcome.Succeeded));
         }
-        catch (OperationCanceledException) when (_shuttingDown) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private void CompleteManualRefresh(int request, bool success)

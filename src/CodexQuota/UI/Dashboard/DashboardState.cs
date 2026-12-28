@@ -1,4 +1,5 @@
 using CodexQuota.Analytics;
+using CodexQuota.Antigravity;
 using CodexQuota.Domain;
 using CodexQuota.SystemIntegration;
 
@@ -20,6 +21,9 @@ internal enum LoadState { Idle, Loading, Loaded, Failed }
 internal sealed record DashboardState
 {
     internal static DashboardState Initial => new();
+    internal QuotaProvider Provider { get; init; }
+    internal bool IsGemini => Provider == QuotaProvider.Gemini;
+    internal GeminiIssue? GeminiIssue { get; init; }
     internal DateTimeOffset Now { get; init; } = DateTimeOffset.Now;
     internal QuotaSnapshot? Snapshot { get; init; }
     internal QuotaStyle QuotaStyle { get; init; } = QuotaStyle.AnimatedRing;

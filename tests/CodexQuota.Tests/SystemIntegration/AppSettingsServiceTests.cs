@@ -47,6 +47,7 @@ public sealed class AppSettingsServiceTests
     {
         var service = new AppSettingsService(new FakeStore());
 
+        Assert.Equal(QuotaProvider.Codex, service.Provider);
         Assert.Equal(TimeSpan.FromMinutes(1), service.RefreshInterval);
         Assert.Equal(AppThemeMode.FollowSystem, service.ThemeMode);
         Assert.Equal(QuotaStyle.AnimatedRing, service.QuotaStyle);
@@ -65,6 +66,7 @@ public sealed class AppSettingsServiceTests
         var service = new AppSettingsService(store);
 
         service.SetRefreshInterval(TimeSpan.FromSeconds(30));
+        service.SetProvider(QuotaProvider.Gemini);
         service.SetThemeMode(AppThemeMode.Dark);
         service.SetQuotaStyle(QuotaStyle.WaterLevel);
         service.SetShowTextShadow(false);
@@ -76,6 +78,7 @@ public sealed class AppSettingsServiceTests
         var reloaded = new AppSettingsService(store);
 
         Assert.Equal(TimeSpan.FromSeconds(30), reloaded.RefreshInterval);
+        Assert.Equal(QuotaProvider.Gemini, reloaded.Provider);
         Assert.Equal(AppThemeMode.Dark, reloaded.ThemeMode);
         Assert.Equal(QuotaStyle.WaterLevel, reloaded.QuotaStyle);
         Assert.False(reloaded.ShowTextShadow);
@@ -103,6 +106,7 @@ public sealed class AppSettingsServiceTests
             Values =
             {
                 ["RefreshInterval"] = "13",
+                ["QuotaProvider"] = "Unknown",
                 ["ThemeMode"] = "Unknown",
                 ["QuotaStyle"] = "99",
                 ["ShowTextShadow"] = "unknown",
@@ -116,6 +120,7 @@ public sealed class AppSettingsServiceTests
         var service = new AppSettingsService(store);
 
         Assert.Equal(AppSettingsService.DefaultRefreshInterval, service.RefreshInterval);
+        Assert.Equal(QuotaProvider.Codex, service.Provider);
         Assert.Equal(AppThemeMode.FollowSystem, service.ThemeMode);
         Assert.Equal(QuotaStyle.AnimatedRing, service.QuotaStyle);
         Assert.True(service.ShowTextShadow);

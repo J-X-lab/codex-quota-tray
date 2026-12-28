@@ -1,10 +1,14 @@
 # Codex Quota Tray
 
-一个轻量的 Windows 托盘工具，直接显示 Codex 主额度的剩余百分比。当前源码为 v2.0 Preview 15。
+一个轻量的 Windows 托盘工具，直接显示 Codex 或 Gemini（Antigravity）的剩余额度百分比。右键托盘图标，在 **额度来源** 中选择要查看的服务。
 
 ## 试用 v2.0
 
-从 [Preview 15 发布页](https://github.com/J-X-lab/codex-quota-tray/releases/tag/v2.0.0-preview.15) 下载 `CodexQuota-net8-x64.exe`，需要 x64 .NET 8 Windows Desktop Runtime。从旧版托盘菜单选择“退出”，再运行新文件。程序保持单实例，重复启动只会唤起已有实例。试用版沿用原设置、账号登录和额度采样，不修改开机启动项。
+从 [Preview 16 发布页](https://github.com/J-X-lab/codex-quota-tray/releases/tag/v2.0.0-preview.16) 下载 `CodexQuota-net8-x64.exe`，需要 x64 .NET 8 Windows Desktop Runtime。从旧版托盘菜单选择“退出”，再运行新文件。程序保持单实例，重复启动只会唤起已有实例。试用版沿用原设置、账号登录和额度采样，不修改开机启动项。
+
+默认使用 Codex。只用 Codex 的用户无需安装其他工具。要查看 Gemini 编程额度，请参阅[切换 Codex 和 Gemini](#切换-codex-和-gemini)。
+
+### Codex 面板
 
 - **额度概览**左侧显示可用比例，右侧依次显示额度类型、重置倒计时和具体重置时间。双窗口账号同时显示周额度，可直接切换图表的 5 小时/周窗口和时间范围。曲线代表每个时刻的已用比例，“区间”表示这段时间累计用了多少，跨重置可超过 100%。套餐、积分和重置券按接口实际返回显示，不能在此消费重置券。
 - **账号统计**：按 7、30、90 天显示账号日用量、活跃天数和峰值，另有累计 Token、连续使用天数和最长单次运行等。以服务返回的最后日期为终点，缺失日期补零；整段缺失或读取失败时不虚构记录。
@@ -28,7 +32,7 @@
 - 自动刷新失败不会弹窗或显示错误，并保留上次成功的数据。
 - 手动刷新会在详情卡中显示“正在刷新…”，随后显示成功或失败结果 3 秒。
 - 正式版首次运行默认启用开机自动启动，可从右键菜单关闭；预览构建不操作该项。
-- 只显示 Codex 主额度，不显示 Spark 或其他额度桶。
+- Codex 只显示主额度，不显示 Spark。Gemini 只显示 Antigravity 的 Gemini 模型组。
 - Plus 用户同时适配 5 小时和周额度：托盘及主卡跟随 5 小时额度，下方显示周额度摘要；Pro 用户只有周额度时保持单窗口布局。
 - 双窗口账号可在图表顶部切换 5 小时和周额度曲线，选择会持久化；Pro 用户固定显示周额度曲线。曲线选择不会改变托盘图标或主卡额度。
 - 单实例运行；再次启动会唤起现有程序的详情卡。
@@ -39,9 +43,18 @@
 
 ## 前置条件
 
-在 Windows 上登录 Codex。新版按顺序查找 PATH 中的 Codex CLI、当前用户注册的官方 Codex 桌面版、VS Code/Cursor 官方插件携带的运行组件。框架依赖版需要 x64 .NET 8 Windows Desktop Runtime。
+在 Windows 上登录要查看的服务。框架依赖版需要 x64 .NET 8 Windows Desktop Runtime。使用 Codex 时，程序按顺序查找 PATH 中的 Codex CLI、当前用户注册的官方 Codex 桌面版、VS Code/Cursor 官方插件携带的运行组件。
 
-额度读取通过本机 `codex app-server` 的 `account/rateLimits/read` 完成，不会发起模型对话，因此不会消耗模型 token。应用不读取或保存 Codex 登录凭据。
+Codex 额度通过本机 `codex app-server` 的 `account/rateLimits/read` 读取。两种服务都通过各自的官方工具查询额度，不发起模型对话。托盘程序不读取或保存登录凭据。
+
+### 切换 Codex 和 Gemini
+
+在默认和经典布局中，均通过 **右键托盘图标 → 额度来源 → Codex 或 Gemini** 切换。主界面只显示所选服务。托盘数字、悬停提示和主卡同步更新，程序仅刷新当前服务，重启后沿用上次选择。
+
+Gemini 模式需要 [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 1.5.22 或更高版本。在终端运行 `agy` 登录 Google 账号，再用 `agy usage` 查看账号状态。旧版可运行 `agy update`。如果出现账号验证提示，请按终端中的链接完成验证，再回到面板刷新。仅配置 Gemini API Key 时无法查询订阅额度。
+
+- 程序调用 `agy usage --json` 查询 Antigravity 编程额度。只有周额度时直接显示周额度。若还有 5 小时额度，托盘和主卡显示 5 小时额度，下方显示周额度。重置时间按本机时区展示。各套餐的额度规则见 [Google 官方说明](https://antigravity.google/docs/plans/)。
+- Gemini 模式不读取 Codex 账号统计和本机会话，不写入 Codex 额度历史。切回 Codex 后恢复原有图表设置。未获取额度时显示 `--`。
 
 ## 使用
 
@@ -72,15 +85,15 @@
 
 ### 为其他用户准备发布包
 
-运行 `scripts\package-release.ps1` 会在 `artifacts\releases\v2.0.0-preview.15\` 生成本地构建文件，不会上传文件或覆盖已有发布目录。对外发布只需上传 `CodexQuota-net8-x64.exe`。后续发布请递增版本号。
+运行 `scripts\package-release.ps1` 会在 `artifacts\releases\v2.0.0-preview.16\` 生成本地构建文件，不会上传文件或覆盖已有发布目录。对外发布只需上传 `CodexQuota-net8-x64.exe`。后续发布请递增版本号。
 
 公开下载默认使用源码仓库。若源码仓库为私有，可另建一个仅放 EXE 的公开仓库，给用户分发的第一版和后续版本都指定相同的 `-ReleaseRepository`。例如下面的命令中需将 `OWNER/PUBLIC-REPO` 替换为你控制的公开仓库。
 
 ```powershell
-.\scripts\package-release.ps1 -Version 2.0.0-preview.15 -ReleaseRepository OWNER/PUBLIC-REPO
+.\scripts\package-release.ps1 -Version 2.0.0-preview.16 -ReleaseRepository OWNER/PUBLIC-REPO
 ```
 
-在该仓库创建同版本 GitHub Release，标签使用 `v2.0.0-preview.15` 并勾选预发布，正式版使用如 `v2.0.1` 的标签并取消预发布。上传时保留附件原文件名。已分发的程序只查询构建时指定的下载仓库。公开仓库只需提供成品，无需公开源码或分发访问令牌。
+在该仓库创建同版本 GitHub Release，标签使用 `v2.0.0-preview.16` 并勾选预发布，正式版使用如 `v2.0.1` 的标签并取消预发布。上传时保留附件原文件名。已分发的程序只查询构建时指定的下载仓库。公开仓库只需提供成品，无需公开源码或分发访问令牌。
 
 ### 调整顶部封面
 

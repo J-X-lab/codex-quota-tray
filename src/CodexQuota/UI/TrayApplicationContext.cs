@@ -21,7 +21,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext
     private readonly int _uiThread = Environment.CurrentManagedThreadId;
     private readonly ITraySurface _tray;
     private readonly bool _preview;
-    private readonly Task _schedulerTask;
+    private Task _schedulerTask = Task.CompletedTask;
     private QuotaVisualState? _iconState;
     private string? _tooltip;
     private QuotaSnapshot? _snapshot;
@@ -32,7 +32,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext
     private bool _systemThemeSubscribed;
     private bool _loginInProgress;
     private volatile bool _shuttingDown;
-    private bool _refreshing;
+    private bool _refreshing = true;
     private Form? _panel;
     private readonly List<Task> _records = [];
     private DashboardForm? Dashboard => _panel as DashboardForm;
@@ -58,9 +58,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext
     internal TrayApplicationContext(RefreshScheduler scheduler, StartupService startupService,
         BackgroundSettingsService backgroundSettingsService,
         AppSettingsService appSettingsService, IAccountUsageSource usageSource, IAccountAuthSource authSource,
-        QuotaHistoryService quotaHistoryService, ITraySurface tray, bool preview)
+        QuotaHistoryService quotaHistoryService, ITraySurface tray, bool preview,
+        RefreshScheduler? geminiScheduler = null)
     {
         _scheduler = scheduler;
+        _geminiScheduler = geminiScheduler ?? CreateGeminiScheduler();
         _startupService = startupService;
         _backgroundSettingsService = backgroundSettingsService;
         _settings = appSettingsService;
@@ -81,13 +83,10 @@ public sealed partial class TrayApplicationContext : ApplicationContext
         _tray.Toggle += TogglePanel;
         _tray.Start(_menu);
         _scheduler.SnapshotChanged += OnSnapshotChanged;
-        _scheduler.RefreshStateChanged += OnRefreshStateChanged;
         if (_usageSource is IAccountSessionSource sessions) sessions.AccountChanged += OnAccountChanged;
         SubscribeTheme();
         StartTimers();
-        var token = _lifetime.Token;
-        _schedulerTask = Task.Run(() => RunSchedulerAsync(token), token);
-        RequestProfile();
+        StartProvider();
     }
 
     private void Post(Action body)
@@ -116,7 +115,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext
         {
             var classic = new DetailsForm();
             classic.RefreshRequested += OnClassicRefresh;
-            classic.ConfigureCharts(_settings.ShowUsageHistory, _settings.ShowQuotaHistory);
+            classic.ConfigureCharts(!IsGemini && _settings.ShowUsageHistory, !IsGemini && _settings.ShowQuotaHistory);
             _panel = classic;
             classic.ApplyTheme(_theme);
         }
@@ -175,7 +174,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext
     }
 
     private DetailsViewModel ViewModel() => DetailsViewModel.Create(_snapshot, _manualStatus,
-        TimeZoneInfo.Local, refreshInterval: _settings.RefreshInterval);
+        TimeZoneInfo.Local, _settings.RefreshInterval, _settings.Provider, _geminiIssue?.Title());
 
     private void UpdateTray()
     {
@@ -208,20 +207,24 @@ public sealed partial class TrayApplicationContext : ApplicationContext
         {
             panel.Update(s =>
             {
+                if (s.Provider != _settings.Provider)
+                    s = DashboardState.Initial with { Pinned = s.Pinned };
                 var state = s with
                 {
+                    Provider = _settings.Provider,
+                    GeminiIssue = _geminiIssue,
                     Snapshot = _snapshot,
                     Now = now,
                     QuotaStyle = _settings.QuotaStyle,
                     ShowTextShadow = _settings.ShowTextShadow,
                     Window = _settings.QuotaWindowMode,
-                    ShowCloud = _settings.ShowUsageHistory,
-                    ShowQuota = _settings.ShowQuotaHistory,
+                    ShowCloud = !IsGemini && _settings.ShowUsageHistory,
+                    ShowQuota = !IsGemini && _settings.ShowQuotaHistory,
                     QuotaRange = _settings.QuotaRange,
                     Status = _manualStatus,
                     Interval = _settings.RefreshInterval,
                     Refreshing = _refreshing,
-                    Refreshable = !_loginInProgress,
+                    Refreshable = IsGemini || !_loginInProgress,
                     CloudPending = _profilePending && _usageHistory == null,
                     CloudStale = _profileFailed && _usageHistory != null,
                     CloudUnavailable = _profileFailed && _usageHistory == null,
@@ -280,10 +283,10 @@ public sealed partial class TrayApplicationContext : ApplicationContext
         if (_shuttingDown) return;
         _shuttingDown = true;
         _scheduler.SnapshotChanged -= OnSnapshotChanged;
-        _scheduler.RefreshStateChanged -= OnRefreshStateChanged;
         if (_usageSource is IAccountSessionSource sessions) sessions.AccountChanged -= OnAccountChanged;
         if (_systemThemeSubscribed) SystemEvents.UserPreferenceChanged -= PreferenceChanged;
         _lifetime.Cancel();
+        _providerRun.Cancel();
         _profileRead?.Cancel();
         DisposePanel();
         _tray.Toggle -= TogglePanel;
@@ -294,13 +297,15 @@ public sealed partial class TrayApplicationContext : ApplicationContext
         _feedbackTimer.Dispose();
         try
         {
-            var work = _records.Append(_schedulerTask).Append(_profileTask).Append(_signInRefresh);
+            var work = _records.Append(_schedulerTask).Append(_profileTask).Append(_signInRefresh).Append(_manualTask);
             Task.WhenAll(work).GetAwaiter().GetResult();
         }
         catch (OperationCanceledException) { }
         finally
         {
             _scheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            _geminiScheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            _providerRun.Dispose();
             _profileRead?.Dispose();
             _lifetime.Dispose();
             base.ExitThreadCore();

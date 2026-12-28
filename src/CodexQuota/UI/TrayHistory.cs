@@ -16,7 +16,7 @@ public sealed partial class TrayApplicationContext
 
     private void RecordSnapshot()
     {
-        if (_accountKey == null || _snapshot == null) return;
+        if (IsGemini || _accountKey == null || _snapshot == null) return;
         _records.RemoveAll(t => t.IsCompleted);
         _records.Add(WriteAsync(_accountKey, _snapshot, _session));
     }
@@ -58,7 +58,7 @@ public sealed partial class TrayApplicationContext
 
     private async void RefreshTrend()
     {
-        if (!PanelVisible || _shuttingDown || !_settings.ShowQuotaHistory ||
+        if (IsGemini || !PanelVisible || _shuttingDown || !_settings.ShowQuotaHistory ||
             Dashboard?.State.Page is DashPage.Account or DashPage.Device ||
             string.IsNullOrEmpty(_accountKey) || Selection.WindowDurationMinutes is not > 0) return;
         CancelTrend();
