@@ -73,14 +73,17 @@ internal static partial class DashboardRenderer
         Stat(d, 32, top + 59, cache is null ? "其中缓存" : $"其中缓存 · {cache:0.#}%",
             Amount(totals?.MissingCache == true ? null : totals?.CachedInput));
         Stat(d, 206, top + 59, "其中推理", Amount(totals?.MissingReasoning == true ? null : totals?.Reasoning));
-        Models(d, layout.Models, s);
+        Models(d, layout, s);
     }
 
-    private static void Models(DashCanvas d, Rectangle r, DashboardState s)
+    private static void Models(DashCanvas d, DashboardLayout layout, DashboardState s)
     {
-        d.Panel(r);
+        var r = layout.Models;
+        if (!s.Themed) d.Panel(r);
+        var left = s.Themed ? r.Left : 32;
+        var right = s.Themed ? r.Right : 367;
         var title = s.SelectedDay is { } day ? $"模型用量 · {day.Bucket.Start:MM/dd}" : "模型用量";
-        d.Label(title, 32, r.Top + 4, 126, 28, 14, d.C.Primary, true);
+        d.Label(title, left, r.Top + 4, 126, 28, s.Themed ? 13 : 14, d.C.Primary, true);
         var rows = s.ModelRows;
         if (rows.Count == 0)
         {
@@ -91,23 +94,24 @@ internal static partial class DashboardRenderer
             return;
         }
         var label = s.ShowModelPages ? $"{s.ModelOffset / 3 + 1} / {(rows.Count + 2) / 3}" : s.SelectedModel == null ? "点击模型筛选" : "再次点击取消筛选";
-        d.Label(label, 160, r.Top + 4, s.ShowModelPages ? 137 : 207, 28, 12, d.C.Muted, false, Right);
+        d.Label(label, 160, r.Top + 4, s.ShowModelPages ? 137 : right - 160, 28, 12, d.C.Muted, false, Right);
         var total = s.LocalTotals?.Total ?? 0;
         for (var i = 0; i < 3 && i + s.ModelOffset < rows.Count; i++)
         {
             var model = rows[i + s.ModelOffset];
             var amount = s.ModelTotals(model).Total;
-            var y = r.Top + 33 + i * 30;
+            var row = layout.ModelRow(i);
+            var y = row.Y;
             var ratio = total > 0 ? (double)amount / total : 0;
             var selected = model.Model == s.SelectedModel?.Model;
-            if (selected) d.Round(new(24, y, 352, 28), 7, Color.FromArgb(28, d.C.Token));
+            if (selected) d.Round(row, 7, Color.FromArgb(28, d.C.Token));
             var track = s.IsGemini ? 207 : 186;
-            d.Label(model.Model, 32, y, track - 34, 26, s.IsGemini ? 12 : 13,
-                selected ? d.C.Token : d.C.Text, true, latin: true);
+            d.Label(model.Model, left, y, track - left - 2, 26, s.IsGemini || s.Themed ? 12 : 13,
+                selected ? d.C.Token : d.C.Text, !s.Themed || selected, latin: true);
             d.Track(new(track, y + 11, 254 - track, 5), ratio, d.C.Soft, d.C.Token);
             d.Label(DashText.Compact(amount), 257, y, 66, 26, 12, d.C.Text, false, Right, true);
             var share = s.SelectedDay == null ? $"{ratio * 100:0}%" : $"{ratio * 100:0.#}%";
-            d.Label(share, 324, y, 43, 26, 13, d.C.Primary, true, Right, true);
+            d.Label(share, 324, y, right - 324, 26, s.Themed ? 12 : 13, d.C.Primary, true, Right, true);
         }
     }
 }

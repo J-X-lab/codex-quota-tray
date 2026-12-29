@@ -5,6 +5,33 @@ namespace CodexQuota.Tests.SystemIntegration;
 public sealed class AppSettingsServiceTests
 {
     [Fact]
+    public void PanelDesignAndPlaybackPersistWithoutReplacingPreviousAppearanceOrProviderSettings()
+    {
+        var store = new FakeStore();
+        var settings = new AppSettingsService(store);
+        Assert.Equal(PanelTheme.Original, settings.PanelTheme);
+        Assert.False(settings.ScenePaused);
+        settings.SetThemeMode(AppThemeMode.Dark);
+        settings.SetQuotaStyle(QuotaStyle.WaterLevel);
+        settings.SetScene(CoverScene.Valley);
+        settings.SetScenePaused(true);
+        foreach (var theme in Enum.GetValues<PanelTheme>())
+        {
+            settings.SetPanelTheme(theme);
+            settings = new AppSettingsService(store);
+            settings.SetProvider(QuotaProvider.Gemini);
+            Assert.Equal(theme, settings.PanelTheme);
+            Assert.True(settings.ScenePaused);
+            Assert.Equal(AppThemeMode.Dark, settings.ThemeMode);
+            Assert.Equal(QuotaStyle.WaterLevel, settings.QuotaStyle);
+            Assert.Equal(CoverScene.Valley, settings.Scene);
+        }
+        Assert.Throws<ArgumentOutOfRangeException>(() => settings.SetPanelTheme((PanelTheme)99));
+        store.Values["PanelTheme"] = "unknown";
+        Assert.Equal(PanelTheme.Original, new AppSettingsService(store).PanelTheme);
+    }
+
+    [Fact]
     public void DashboardIsDefaultAndClassicLayoutSurvivesRestart()
     {
         var store = new FakeStore();

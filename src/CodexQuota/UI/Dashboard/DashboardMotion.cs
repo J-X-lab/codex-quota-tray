@@ -77,7 +77,7 @@ internal sealed partial class DashboardForm
     private void StartFlight()
     {
         _flight.Reset();
-        if (Visible && _scene == CoverScene.Valley && _animate && _placement == CoverPlacement.Center &&
+        if (!State.Themed && Visible && _scene == CoverScene.Valley && _animate && _placement == CoverPlacement.Center &&
             ValleyScene.Hour(State.Now) is >= 5.5 and <= 18.75)
             _flight.Start();
     }
@@ -91,7 +91,13 @@ internal sealed partial class DashboardForm
         var delay = _opening || _outgoing != null ? 15 :
             _animate && State.Busy ? 33 : Flying ? 50 : int.MaxValue;
         if (_animate && SeaOverview) delay = Math.Min(delay, PaperTideScene.FrameMs);
-        if (_animate && _outgoing == null && State.Page == DashPage.Overview && State.Snapshot is { } quota)
+        if (Playing)
+        {
+            _landscapeTime.Start();
+            delay = Math.Min(delay, PanelLandscape.FrameMs);
+        }
+        else _landscapeTime.Stop();
+        if (!State.Themed && _animate && _outgoing == null && State.Page == DashPage.Overview && State.Snapshot is { } quota)
         {
             var frame = GaugeFrame.At(quota.RemainingPercent, Environment.TickCount64,
                 _gaugeFrom, State.QuotaStyle, _gaugeStart);
@@ -117,7 +123,7 @@ internal sealed partial class DashboardForm
             SettleGauge();
             return;
         }
-        if (!Visible || !_animate || _outgoing != null || next.Page != DashPage.Overview ||
+        if (next.Themed || !Visible || !_animate || _outgoing != null || next.Page != DashPage.Overview ||
             next.QuotaStyle == QuotaStyle.OriginalRing ||
             State.Snapshot is not { } before || next.Snapshot is not { } after ||
             before.RemainingPercent == after.RemainingPercent) return;
@@ -156,7 +162,7 @@ internal sealed partial class DashboardForm
             Invalidate();
         }
         if (State.Busy) Invalidate(ToClient(LayoutMap.Footer));
-        if (_animate && SeaOverview && _outgoing == null)
+        if ((Playing || _animate && SeaOverview) && _outgoing == null)
             Invalidate(ToClient(LayoutMap.Hero));
         if (_flight.IsRunning)
         {
@@ -195,24 +201,24 @@ internal sealed partial class DashboardForm
         {
             var t = _theme == ResolvedTheme.Dark ? ThemeProgress : 1 - ThemeProgress;
             var night = t * t * (3 - 2 * t);
-            DrawThemeWipe(g, _outgoing, _fit.Scale, _theme, night);
+            DrawThemeWipe(g, _outgoing, _fit.Scale, _theme, night, State.Themed);
             return night;
         }
         var opacity = (float)Math.Clamp(1 - _blend.Elapsed.TotalMilliseconds / 125, 0, 1);
         using var settings = new ImageAttributes();
         settings.SetColorMatrix(new ColorMatrix { Matrix33 = opacity * opacity });
-        var y = (int)Math.Round(94 * _fit.Scale);
+        var y = State.PanelTheme == PanelTheme.Ridge ? 0 : (int)Math.Round(94 * _fit.Scale);
         var height = (int)Math.Round(LayoutMap.Footer.Top * _fit.Scale) - y;
-        var offset = (int)Math.Round(7 * (1 - opacity) * _fit.Scale);
+        var offset = State.Themed ? 0 : (int)Math.Round(7 * (1 - opacity) * _fit.Scale);
         g.DrawImage(_outgoing, new Rectangle(0, y, _outgoing.Width, height - offset),
             0, y + offset, _outgoing.Width, height - offset, GraphicsUnit.Pixel, settings);
         return null;
     }
 
-    internal static void DrawThemeWipe(Graphics g, Bitmap previous, float scale, ResolvedTheme target, float night)
+    internal static void DrawThemeWipe(Graphics g, Bitmap previous, float scale, ResolvedTheme target, float night, bool compact = false)
     {
         // Reveal the already-rendered layers, leaving plots, text and cover untouched between frames.
-        var bounds = DashboardLayout.ThemeBounds;
+        var bounds = compact ? DashboardLayout.CompactSwitch : DashboardLayout.ThemeBounds;
         var x = (bounds.Left + bounds.Width * .5f) * scale;
         var y = (bounds.Top + bounds.Height * .5f) * scale;
         var bottom = previous.Height - y;

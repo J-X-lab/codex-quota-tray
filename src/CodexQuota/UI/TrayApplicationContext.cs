@@ -136,7 +136,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext
             panel.ApplyTheme(_theme);
         }
         _panel.VisibleChanged += PanelVisibilityChanged;
-        ApplyBackground();
+        if (_settings.ClassicLayout || _settings.PanelTheme == PanelTheme.Original) ApplyBackground();
     }
 
     private void DisposePanel()
@@ -228,7 +228,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext
             panel.Update(s =>
             {
                 if (s.Provider != _settings.Provider)
-                    s = DashboardState.Initial with { Pinned = s.Pinned };
+                    s = DashboardState.Initial with { Pinned = s.Pinned, MotionAllowed = s.MotionAllowed };
                 var state = s with
                 {
                     Provider = _settings.Provider,
@@ -237,6 +237,8 @@ public sealed partial class TrayApplicationContext : ApplicationContext
                     CreditsState = IsGemini && _settings.ShowGeminiCredits ? _creditsState : LoadState.Idle,
                     Snapshot = _snapshot,
                     Now = now,
+                    PanelTheme = _settings.PanelTheme,
+                    ScenePaused = _settings.ScenePaused,
                     QuotaStyle = _settings.QuotaStyle,
                     ShowTextShadow = _settings.ShowTextShadow,
                     Window = _settings.QuotaWindowMode,

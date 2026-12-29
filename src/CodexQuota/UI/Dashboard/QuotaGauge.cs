@@ -49,18 +49,19 @@ internal sealed class WaterDigits : IDisposable
     private readonly Brush _fill;
     private readonly Color _sign;
 
-    internal WaterDigits(float value, CoverColors cover)
+    internal WaterDigits(float value, CoverColors cover, bool coastal = false)
     {
         var number = (int)MathF.Round(value);
         using var font = new FontFamily("Segoe UI");
         using var format = StringFormat.GenericTypographic;
-        _digits.AddString(number.ToString(), font, (int)FontStyle.Bold, number == 100 ? 54 : 65, PointF.Empty, format);
+        var size = coastal ? number == 100 ? 44 : 54 : number == 100 ? 54 : 65;
+        _digits.AddString(number.ToString(), font, (int)FontStyle.Bold, size, PointF.Empty, format);
         _bounds = _digits.GetBounds();
-        _left = 89 - (_bounds.Width + 23) / 2;
-        _top = 54.5f - _bounds.Height / 2;
+        _left = (coastal ? 76 : 89) - (_bounds.Width + 23) / 2;
+        _top = (coastal ? 49 : 54.5f) - _bounds.Height / 2;
         _level = _bounds.Height * (1 - value / 100);
-        _sign = number <= 20 ? cover.Gauge(number) : cover.Primary;
-        _fill = number == 0 ? new SolidBrush(cover.Danger) : CreateFill(value, number, cover);
+        _sign = number <= 20 ? cover.Gauge(number) : coastal ? Rgb(0x90E3D9) : cover.Primary;
+        _fill = number == 0 ? new SolidBrush(cover.Danger) : CreateFill(value, number, cover, coastal);
     }
 
     internal Rectangle SurfaceBounds(int y) => Rectangle.Ceiling(
@@ -82,7 +83,7 @@ internal sealed class WaterDigits : IDisposable
             _sign, true, latin: true);
     }
 
-    private TextureBrush CreateFill(float value, int number, CoverColors cover)
+    private TextureBrush CreateFill(float value, int number, CoverColors cover, bool coastal)
     {
         var height = (int)Math.Ceiling(_bounds.Height) + Padding * 2;
         using var tile = new Bitmap(Wavelength * Samples, height * Samples);
@@ -90,12 +91,12 @@ internal sealed class WaterDigits : IDisposable
         g.Clear(cover.Primary);
         g.ScaleTransform(Samples, Samples);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var surface = cover.Gauge(number);
+        var surface = coastal && number > 20 ? Rgb(0xB1F0E7) : cover.Gauge(number);
         var deep = cover.Daylight ? surface : Rgb(number switch
         {
             <= 5 => 0xFA797E,
             <= 20 => 0xFFB24A,
-            _ => 0x14C697
+            _ => coastal ? 0x7AD8CF : 0x14C697
         });
         var line = Padding + _level;
         using var ink = new LinearGradientBrush(new PointF(0, line - 4), new PointF(0, height), surface, deep);

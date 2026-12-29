@@ -20,17 +20,22 @@ internal static partial class DashboardRenderer
         try
         {
             using var graphics = Graphics.FromImage(bitmap);
-            var c = DashboardColors.For(theme);
+            var c = DashboardColors.For(theme, s.PanelTheme);
             graphics.Clear(c.Canvas);
             using var d = new DashCanvas(graphics, c, scale);
-            Header(d, s);
-            var cover = CoverColors.For(theme, usingDefault && background != null, scene);
-            Hero(d, layout.Hero, s, background, overlay, placement ?? CoverPlacement.Center, cover, deferCover);
-            switch (s.Page)
+            if (s.Themed)
+                ThemedPage(d, layout, s, deferCover);
+            else
             {
-                case DashPage.Overview: Overview(d, layout, s, cover, overlay, deferGauge); break;
-                case DashPage.Account: Account(d, layout, s, cover); break;
-                case DashPage.Device: Device(d, layout, s, cover); break;
+                Header(d, s);
+                var cover = CoverColors.For(theme, usingDefault && background != null, scene);
+                Hero(d, layout.Hero, s, background, overlay, placement ?? CoverPlacement.Center, cover, deferCover);
+                switch (s.Page)
+                {
+                    case DashPage.Overview: Overview(d, layout, s, cover, overlay, deferGauge); break;
+                    case DashPage.Account: Account(d, layout, s, cover); break;
+                    case DashPage.Device: Device(d, layout, s, cover); break;
+                }
             }
             foreach (var plot in layout.Plots) Chart(d, plot, s);
             Footer(d, layout.Footer, s);
@@ -136,6 +141,7 @@ internal static partial class DashboardRenderer
             {
                 LoadState.Loading => "正在读取本机 agy 记录…",
                 LoadState.Failed => "本机记录读取失败，请重试",
+                _ when s.Themed && s.Device?.IsPartial == true => "本机 agy 全部账号  ·  部分记录",
                 _ when s.Device is { } local => $"本机 agy 记录已刷新  ·  {local.AsOf.LocalDateTime:HH:mm}",
                 _ => "本机 agy  ·  含本机所有账号"
             },
@@ -146,6 +152,7 @@ internal static partial class DashboardRenderer
             ManualRefreshStatus.Success when s.CloudUnavailable || s.CloudStale => "额度刷新成功  ·  日统计待同步",
             ManualRefreshStatus.Success => $"刷新成功  ·  {s.Snapshot?.ObservedAt.LocalDateTime:HH:mm}",
             ManualRefreshStatus.Refreshing => "正在刷新…",
+            _ when s.Themed && s.Page == DashPage.Device && s.Device?.IsPartial == true => "本机全部账号  ·  部分记录",
             _ when s.Page == DashPage.Device => s.DeviceState == LoadState.Loading ?
                 "正在读取本机统计…" : "本机记录  ·  含本机所有账号",
             _ when s.IsGemini && s.CloudStale && s.ShowCloud => "本机日用量沿用上次记录",
@@ -156,10 +163,11 @@ internal static partial class DashboardRenderer
             _ when s.Snapshot == null => "等待首次同步",
             _ when s.IsGemini && s.QuotaVisible && s.Snapshot.AccountStamp == null =>
                 $"更新于 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm}  ·  曲线仅保留至退出",
+            _ when s.Themed => $"{s.Snapshot.ObservedAt.LocalDateTime:HH:mm} 更新  ·  {DetailsViewModel.IntervalText(s.Interval)}刷新",
             _ => $"更新于 {s.Snapshot.ObservedAt.LocalDateTime:HH:mm}  ·  {DetailsViewModel.IntervalText(s.Interval)}自动刷新"
         };
-        d.Dot(23, r.Y + 24, 3, tone == d.C.Danger ? tone :
+        d.Dot(23, r.Y + 24, s.Themed ? 2.5f : 3, tone == d.C.Danger ? tone :
             (s.IsGeminiDevice ? s.Device == null : s.Snapshot == null) ? d.C.Muted : d.C.Quota);
-        d.Label(label, 34, r.Y + 5, 260, 38, 12, tone);
+        d.Label(label, 34, r.Y + 5, s.HasLandscape && s.MotionAllowed ? 227 : 260, 38, s.Themed ? 11.5f : 12, tone);
     }
 }

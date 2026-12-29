@@ -224,6 +224,66 @@ public sealed class TrayIntegrationTests
     }
 
     [Fact]
+    public void TrayAppearanceSwitchesPanelDesignInPlaceAndRestoresOriginalOptions()
+    {
+        DashboardFormTests.Sta(() =>
+        {
+            using var test = new Fixture();
+            Pump(() => test.Surface.State?.Text == "72");
+            var tray = test.Tray;
+            ToolStripMenuItem Option(string title) => test.Surface.Item("外观", title);
+            Option("白天").PerformClick();
+            Option("刻度").PerformClick();
+            Assert.False(tray.PanelVisible);
+            tray.ShowDetails();
+            var panel = Assert.IsType<DashboardForm>(tray.ActivePanel);
+            Pump(() => !panel.State.Refreshing && panel.State.Cloud.Total > 0);
+            panel.Execute(DashAction.Pin);
+            panel.Execute(DashAction.Account);
+            panel.HandleKey(Keys.Left);
+            var before = panel.Bounds;
+            var probe = panel.Probe;
+            Assert.True(probe?.Locked);
+            foreach (var (title, name) in new[] { ("刻度", PanelTheme.Dial), ("雾岭", PanelTheme.Ridge), ("潮汐", PanelTheme.Tide) })
+            {
+                Option(title).PerformClick();
+                Assert.Same(panel, tray.ActivePanel);
+                Assert.Equal(before, panel.Bounds);
+                Assert.Equal(DashPage.Account, panel.State.Page);
+                Assert.True(panel.State.Pinned);
+                Assert.Equal(probe, panel.Probe);
+                Assert.Equal(name, panel.State.PanelTheme);
+                Assert.Equal(name, new AppSettingsService(test.Store).PanelTheme);
+                Assert.Equal("72", test.Surface.State?.Text);
+                Assert.Equal(72, panel.State.Snapshot?.RemainingPercent);
+                Assert.Equal(title, Assert.Single(new[] { "原版面板", "刻度", "雾岭", "潮汐" }, t => Option(t).Checked));
+                Assert.False(Option("额度样式").Available);
+                Assert.False(Option("背景图设置…").Available);
+                Assert.True(Option("白天").Checked);
+                using var frame = new Bitmap(panel.Width, panel.Height);
+                panel.DrawToBitmap(frame, panel.ClientRectangle);
+                if (panel.LayoutMap.Has(DashAction.Playback))
+                {
+                    panel.Execute(DashAction.Playback);
+                    Assert.True(panel.State.ScenePaused);
+                    Assert.True(new AppSettingsService(test.Store).ScenePaused);
+                    panel.Execute(DashAction.Playback);
+                    Assert.False(panel.State.ScenePaused);
+                }
+            }
+            Option("原版面板").PerformClick();
+            Assert.True(Option("额度样式").Available);
+            Assert.True(Option("背景图设置…").Available);
+            Assert.Equal(PanelTheme.Original, panel.State.PanelTheme);
+            Option("经典布局").PerformClick();
+            Assert.IsType<DetailsForm>(tray.ActivePanel);
+            Option("潮汐").PerformClick();
+            Assert.False(test.Settings.ClassicLayout);
+            Assert.Equal(PanelTheme.Tide, Assert.IsType<DashboardForm>(tray.ActivePanel).State.PanelTheme);
+        });
+    }
+
+    [Fact]
     public void PreviewTrayShowsOnlyEssentialSettingsAndClassicOnlyRangeControls()
     {
         DashboardFormTests.Sta(() =>

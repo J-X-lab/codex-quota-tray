@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using CodexQuota.SystemIntegration;
 using static CodexQuota.UI.Dashboard.DashboardColors;
 
 namespace CodexQuota.UI.Dashboard;
@@ -8,6 +9,11 @@ internal static class DayNightSwitch
     // The resting switch is part of the dashboard bitmap. Only a theme change draws it again.
     internal static void Draw(DashCanvas d, float night)
     {
+        if (d.C.Design != PanelTheme.Original)
+        {
+            Compact(d, night);
+            return;
+        }
         var bounds = DashboardLayout.ThemeBounds;
         var g = d.G;
         var state = g.Save();
@@ -67,6 +73,31 @@ internal static class DayNightSwitch
             d.Dot(x + 4.1f, 17.2f, 1.7f * night, crater);
         }
         g.Restore(state);
+    }
+
+    private static void Compact(DashCanvas d, float night)
+    {
+        var saved = d.G.Save();
+        var bounds = DashboardLayout.CompactSwitch;
+        d.G.TranslateTransform(bounds.X + 5, bounds.Y + 5);
+        var track = new RectangleF(0, 0, 44, 22);
+        using var path = DetailsCardChrome.CreateRoundedPath(track, 11);
+        using var sky = new LinearGradientBrush(track, Mix(0x95BAD6, 0x253851, night),
+            Mix(0xC5DCE5, 0x4A607C, night), 90f);
+        d.G.FillPath(sky, path);
+        d.G.SetClip(path, CombineMode.Intersect);
+        var cloud = Color.FromArgb((int)(255 * (1 - night)), Rgb(0xF6F9FA));
+        d.Dot(27, 22, 6, cloud);
+        d.Dot(34, 19, 6, cloud);
+        d.Dot(40, 21, 6, cloud);
+        d.Dot(46, 16, 6, cloud);
+        var star = Color.FromArgb((int)(245 * night), Rgb(0xF7F5EC));
+        d.Dot(11, 8, 1, star);
+        d.Dot(18, 14, .8f, star);
+        d.Dot(21, 6, .75f, star);
+        d.Dot(7, 15, .65f, star);
+        d.Dot(11 + 22 * night, 11, 8, Mix(0xFFDA84, 0xEFF2EA, night));
+        d.G.Restore(saved);
     }
 
     private static Color Mix(int day, int night, float amount)

@@ -10,7 +10,7 @@ internal static partial class DashboardRenderer
     {
         var series = s.Series(plot.Kind);
         var quota = plot.Kind == PlotKind.Quota;
-        d.Panel(plot.Card);
+        if (!s.Themed) d.Panel(plot.Card);
         ChartHeader(d, plot, s);
         var r = plot.Bounds;
         if (series.Points.Count == 0)
@@ -52,23 +52,27 @@ internal static partial class DashboardRenderer
     private static void ChartHeader(DashCanvas d, PlotRegion p, DashboardState s)
     {
         var y = p.Card.Y;
+        var x = s.Themed ? p.Card.Left : 32;
+        var right = s.Themed ? p.Card.Right : 367;
+        var size = s.Themed ? 13 : 14;
+        var top = y + p.HeaderOffset;
         if (p.Kind == PlotKind.Quota)
         {
             var title = s.Selection.CanSwitch || s.Snapshot == null ? "额度使用" : $"{s.Selection.DisplayName}使用";
-            d.Label(title, 32, y + 6, s.Selection.CanSwitch ? 96 : 175, 29, 14, d.C.Primary, true);
+            d.Label(title, x, top, s.Selection.CanSwitch ? 72 : 175, 29, size, d.C.Primary, true);
             var summary = s.QuotaPlot.RangeUsage;
-            d.Label(summary is null ? "—" : $"区间 {summary:0}%", 231, y + 5, 136, 29, 14, d.C.Accent, true, Right);
-            d.Round(new(27, y + 39, 346, 30), 9, d.C.Canvas);
+            d.Label(summary is null ? "—" : $"区间 {summary:0}%", right - 136, top - 1, 136, 29, 14, d.C.Accent, !s.Themed, Right);
+            if (!s.Themed) d.Round(new(27, y + 39, 346, 30), 9, d.C.Canvas);
             return;
         }
         if (p.Kind == PlotKind.Account)
         {
             var title = !s.IsGemini ? "Token 日用量" :
                 s.LocalDaysPartial ? "本机 Token · 部分记录" : "本机 Token 日用量";
-            d.Label(title, 32, y + 6, 178, 29, 14, d.C.Primary, true);
+            d.Label(title, x, top, 178, 29, size, d.C.Primary, true);
             return;
         }
-        d.Label(s.SelectedModel == null ? "Token 分布" : "所选模型 · Token 分布", 32, y + 6, 206, 29, 14, d.C.Primary, true);
+        d.Label(s.SelectedModel == null ? "Token 分布" : "所选模型 · Token 分布", x, top, 206, 29, size, d.C.Primary, true);
         var step = s.LocalRange switch
         {
             LocalUsageRange.Hour1 => "每分钟",
@@ -78,7 +82,9 @@ internal static partial class DashboardRenderer
             _ when s.LocalPlot.Points.Count > 0 => "点选日期",
             _ => "每天"
         };
-        d.Label(step, 215, y + 6, 152, 29, 12, d.C.Muted, false, Right);
+        if (s.Themed && s.DisplayedTotals is { } totals)
+            step = $"{totals.Responses:N0} 次{(s.IsGemini ? "调用" : "响应")}  ·  {step}";
+        d.Label(step, right - 165, top, 165, 29, 12, d.C.Muted, false, Right);
     }
 
     private static void Axis(DashCanvas d, Rectangle r, PlotKind kind, DashboardState s, PlotSeries series)
@@ -124,14 +130,15 @@ internal static partial class DashboardRenderer
 
     private static void Column(DashCanvas d, Rectangle r, PlotSeries s, PlotPoint p, bool selected)
     {
-        var width = Math.Clamp(r.Width / (float)s.Points.Count * .72f, 1.5f, 24f);
+        var themed = d.C.Design != PanelTheme.Original;
+        var width = Math.Clamp(r.Width / (float)s.Points.Count * (themed ? .65f : .72f), 1.5f, 24f);
         var x = r.X + r.Width * p.Position;
         var radius = Math.Min(3, width / 2);
         if (selected)
             d.Round(new(x - width / 2, r.Top, width, r.Height), radius, Color.FromArgb(46, d.C.Token));
         if (p.Value == 0) return;
         var h = Math.Max(2, r.Bottom - Y(r, s, p));
-        var color = selected || p.Value == s.Maximum ? d.C.Token : d.C.TokenSoft;
+        var color = selected || (themed ? p == s.Points[^1] : p.Value == s.Maximum) ? d.C.Token : d.C.TokenSoft;
         d.Round(new(x - width / 2, r.Bottom - h, width, h), radius, color);
         if (selected)
             d.Round(new(x - width / 2, r.Bottom - h, width, Math.Min(h, 3)), 1, d.C.Primary);
@@ -161,11 +168,11 @@ internal static partial class DashboardRenderer
 
     private static void Trace(DashCanvas d, Rectangle r, PlotSeries s)
     {
-        const float strokeWidth = 2.1f;
+        var strokeWidth = d.C.Design == PanelTheme.Original ? 2.1f : 1.85f;
         s = s.ForQuotaTrace(r.Width, strokeWidth);
         ResetGuides(d, r, s);
         using var pen = new Pen(d.C.Quota, strokeWidth) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
-        using var fill = new LinearGradientBrush(r, Color.FromArgb(65, d.C.Quota),
+        using var fill = new LinearGradientBrush(r, Color.FromArgb(d.C.Design == PanelTheme.Original ? 65 : d.C.Dark ? 53 : 39, d.C.Quota),
             Color.FromArgb(3, d.C.Quota), 90f);
         using var path = new GraphicsPath();
         var last = PointF.Empty;
@@ -184,7 +191,7 @@ internal static partial class DashboardRenderer
                 d.G.DrawPath(pen, path);
                 path.AddLine(last.X, r.Bottom, r.Left + s.Points[start].Position * r.Width, r.Bottom);
                 path.CloseFigure();
-                d.G.FillPath(fill, path);
+                if (d.C.Design != PanelTheme.Dial) d.G.FillPath(fill, path);
                 path.Reset();
             }
             else if (i < s.Points.Count - 1)

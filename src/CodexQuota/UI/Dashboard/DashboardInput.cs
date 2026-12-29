@@ -97,9 +97,11 @@ internal sealed partial class DashboardForm
         foreach (var plot in LayoutMap.Plots)
         {
             var r = plot.Bounds;
-            if (!Rectangle.Inflate(r, 3, 5).Contains(point)) continue;
-            var index = State.Series(plot.Kind).Nearest((point.X - r.Left) / (float)r.Width);
-            if (index < 0) break;
+            var series = State.Series(plot.Kind);
+            var index = Rectangle.Inflate(r, 3, 5).Contains(point)
+                ? series.Nearest((point.X - r.Left) / (float)r.Width)
+                : PanelDial.BucketAt(LayoutMap.TokenDial, point, series.Points.Count);
+            if (index < 0) continue;
             var same = Probe?.Kind == plot.Kind && Probe.Index == index;
             if (same && !click) return;
             SetProbe(same && click && Probe!.Locked ? null : new(plot.Kind, index, click));
@@ -132,6 +134,7 @@ internal sealed partial class DashboardForm
         foreach (var plot in LayoutMap.Plots)
             if (plot.Kind == old?.Kind || plot.Kind == next?.Kind)
                 Invalidate(ToClient(plot.Card));
+        if (!LayoutMap.TokenDial.IsEmpty) Invalidate(ToClient(LayoutMap.TokenDial));
         if (next?.Locked == true || old?.Locked == true)
         {
             UpdateDescription();
@@ -211,6 +214,12 @@ internal sealed partial class DashboardForm
                 break;
             case Keys.Left or Keys.Right:
                 return StepChart(key == Keys.Right ? 1 : -1);
+            case Keys.Home or Keys.End when !LayoutMap.TokenDial.IsEmpty:
+                var series = LayoutMap.Plots[0].Kind;
+                var count = State.Series(series).Points.Count;
+                if (count == 0) return false;
+                SetProbe(new(series, key == Keys.Home ? 0 : count - 1, true));
+                break;
             default: return false;
         }
         return true;

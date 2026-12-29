@@ -83,9 +83,10 @@ internal static partial class DashboardRenderer
         var r = plot.Bounds;
         var x = r.Left + r.Width * p.Position;
         var y = Y(r, series, p);
-        var box = ProbeBounds(plot);
+        var box = s.Themed ? ThemedProbeBounds(plot) : ProbeBounds(plot);
         if (probe.Kind != PlotKind.Quota)
         {
+            if (!layout.TokenDial.IsEmpty) PanelDial.Tokens(d, layout.TokenDial, s, probe.Index);
             Column(d, r, series, p, true);
             TokenReadout(d, s, probe, box, p.Value);
             return;
@@ -101,4 +102,11 @@ internal static partial class DashboardRenderer
             d.Label($"{s.Resets} 次重置", box.X + 197, box.Y, 76, box.Height, 11, d.C.Muted, false, Right);
         if (probe.Locked) DrawLock(d, box.Right, box.Y + box.Height / 2);
     }
+
+    private static RectangleF ThemedProbeBounds(PlotRegion plot) => plot.Kind switch
+    {
+        PlotKind.Quota => new(plot.Card.Left, plot.Bounds.Bottom + 2, plot.Bounds.Right - plot.Card.Left, 22),
+        PlotKind.Account => new(plot.Card.Left, plot.Card.Top + plot.HeaderOffset - 3, plot.Card.Width - 148, 35),
+        _ => new(plot.Card.Left, plot.Card.Top + 1, plot.Card.Width, 33)
+    };
 }

@@ -3,7 +3,7 @@ using CodexQuota.SystemIntegration;
 namespace CodexQuota.UI.Dashboard;
 
 internal sealed record DashTarget(DashAction Action, Rectangle Bounds, string Title, bool Selected = false);
-internal sealed record PlotRegion(PlotKind Kind, Rectangle Card, Rectangle Bounds);
+internal sealed record PlotRegion(PlotKind Kind, Rectangle Card, Rectangle Bounds, int HeaderOffset = 6);
 
 internal readonly record struct PopupFit(Rectangle Bounds, float Scale)
 {
@@ -18,7 +18,7 @@ internal readonly record struct PopupFit(Rectangle Bounds, float Scale)
     }
 }
 
-internal sealed class DashboardLayout
+internal sealed partial class DashboardLayout
 {
     internal const int Width = 400;
     internal static readonly Rectangle ThemeBounds = new(246, 10, 68, 32);
@@ -39,6 +39,11 @@ internal sealed class DashboardLayout
     internal static DashboardLayout Build(DashboardState state)
     {
         var layout = new DashboardLayout();
+        if (state.Themed)
+        {
+            layout.BuildTheme(state);
+            return layout;
+        }
         layout.Header(state);
         // Keep the tab strip and footer anchored. Extra height belongs to the plots,
         // not to blank space; a deliberately compact overview can still collapse.
@@ -72,8 +77,10 @@ internal sealed class DashboardLayout
         Button(DashAction.Device, 268, 51, 118, 36, "本机分析", s.Page == DashPage.Device);
     }
 
+    internal static int BenefitRowHeight(DashboardState s) => s.Themed ? 26 : 30;
+
     private static int ExtrasHeight(DashboardState s) =>
-        30 * ((s.HasVoucher || s.ExpiredBatch ? 1 : 0) + (s.Snapshot?.Benefits?.CreditBalance > 0 ? 1 : 0) +
+        BenefitRowHeight(s) * ((s.HasVoucher || s.ExpiredBatch ? 1 : 0) + (s.Snapshot?.Benefits?.CreditBalance > 0 ? 1 : 0) +
             (s.RecentContext != null ? 1 : 0) + (s.ShowGeminiCredits ? 1 : 0));
 
     internal static Size OverviewSize(bool dual) => new(Width - 32, dual ? 186 : 130);
@@ -131,6 +138,12 @@ internal sealed class DashboardLayout
         var y = AddPlot(PlotKind.Device, Hero.Bottom + 10, target - 540, 45);
         Stats = new(16, y + 10, Width - 32, 112);
         Models = new(16, Stats.Bottom + 10, Width - 32, 132);
+        ModelButtons(s);
+        return Models.Bottom + 9;
+    }
+
+    private void ModelButtons(DashboardState s)
+    {
         if (s.DeviceState == LoadState.Failed)
             Button(DashAction.LocalRetry, 152, Models.Top + 59, 96, 32, "重新读取");
         var rows = s.ModelRows;
@@ -139,7 +152,8 @@ internal sealed class DashboardLayout
         {
             var row = rows[s.ModelOffset + i];
             var active = row.Model == s.SelectedModel?.Model;
-            Button(DashAction.ModelFirst + i, 24, Models.Top + 33 + i * 30, 352, 28,
+            var r = ModelRow(i);
+            Button(DashAction.ModelFirst + i, r.X, r.Y, r.Width, r.Height,
                 $"{date}{row.Model} · {s.ModelTotals(row).Total:N0} Token · {(active ? "取消筛选" : "查看明细")}", active);
         }
         if (s.ShowModelPages)
@@ -147,8 +161,11 @@ internal sealed class DashboardLayout
             Button(DashAction.PreviousModels, 306, Models.Top + 4, 28, 28, "上一页");
             Button(DashAction.NextModels, 340, Models.Top + 4, 28, 28, "下一页");
         }
-        return Models.Bottom + 9;
     }
+
+    internal Rectangle ModelRow(int index) => Body.IsEmpty
+        ? new(24, Models.Top + 33 + index * 30, 352, 28)
+        : new(Body.Left - 6, Models.Top + 32 + index * 28, Body.Width + 12, 28);
 
     private void CloudRanges(DashboardState s, int y) =>
         Row(DashAction.CloudWeek, ["7天", "30天", "90天"], (int)s.CloudRange, new(217, y + 8, 153, 27));

@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using CodexQuota.SystemIntegration;
 using static CodexQuota.UI.Dashboard.DashboardColors;
 
 namespace CodexQuota.UI.Dashboard;
@@ -13,6 +14,7 @@ internal static partial class DashboardRenderer
         var action = target.Action;
         var selected = target.Selected;
         var c = d.C;
+        if (s.Themed && DrawThemedButton(d, target, s, rotation)) return;
         switch (action)
         {
             case DashAction.Overview or DashAction.Account or DashAction.Device:
@@ -49,6 +51,61 @@ internal static partial class DashboardRenderer
                 var fg = selected ? c.Dark ? c.Canvas : Color.White : hover ? c.Primary : c.Text;
                 d.Label(name, r.X, r.Y, r.Width, r.Height, 12, fg, selected, Center);
                 return;
+        }
+    }
+
+    private static bool DrawThemedButton(DashCanvas d, DashTarget t, DashboardState s, float rotation)
+    {
+        var c = d.C;
+        var r = t.Bounds;
+        var dial = s.PanelTheme == PanelTheme.Dial;
+        var ridge = s.PanelTheme == PanelTheme.Ridge;
+        var x = r.X + r.Width / 2;
+        var y = r.Y + r.Height / 2;
+        switch (t.Action)
+        {
+            case DashAction.Overview or DashAction.Account or DashAction.Device:
+                if (t.Selected)
+                {
+                    if (dial || ridge)
+                    {
+                        var length = dial ? 52 : 28;
+                        d.Round(new(x - length / 2, r.Bottom - 2, length, 2), 1, dial ? c.Primary : c.Accent);
+                    }
+                    else d.Round(r, 8, c.Canvas, c.Line);
+                }
+                d.Label(t.Title, r.X, r.Y + (dial ? -2 : ridge ? 1 : 0), r.Width, r.Height, 13,
+                    !t.Selected ? c.Muted : ridge ? c.Accent : c.Primary, t.Selected, Center);
+                return true;
+            case >= DashAction.FiveHours and <= DashAction.LocalToday:
+                if (t.Selected) d.Round(r, 7, dial ? c.Primary : c.Soft);
+                d.Label(t.Title, r.X, r.Y, r.Width, r.Height, 12,
+                    !t.Selected ? c.Muted : dial ? c.Canvas : c.Accent, t.Selected, Center);
+                return true;
+            case DashAction.Playback:
+                using (var pen = new Pen(c.Muted, 1.15f))
+                    d.G.DrawEllipse(pen, r.X + 3, y - 6, 12, 12);
+                if (s.ScenePaused)
+                {
+                    using var fill = new SolidBrush(c.Muted);
+                    d.G.FillPolygon(fill, new PointF[] { new(r.X + 7, y - 3), new(r.X + 12, y), new(r.X + 7, y + 3) });
+                }
+                else
+                {
+                    d.Line(c.Muted, r.X + 7.5f, y - 2, r.X + 7.5f, y + 2, 1.4f);
+                    d.Line(c.Muted, r.X + 10.5f, y - 2, r.X + 10.5f, y + 2, 1.4f);
+                }
+                d.Label(t.Title, r.X + 21, r.Y, 32, r.Height, 12, c.Muted);
+                return true;
+            case DashAction.Refresh:
+                if (s.Busy) d.Round(r, 6, c.Canvas);
+                var color = s.Busy ? c.Accent : c.Primary;
+                var left = r.X + (s.Busy ? 0 : 9);
+                RefreshIconRenderer.Draw(d.G, new(left, y - 8, 16, 16), color, rotation);
+                d.Label(s.Busy ? "同步中" : t.Title, left + 21, r.Y, 40, r.Height, 12, color);
+                return true;
+            default:
+                return false;
         }
     }
 

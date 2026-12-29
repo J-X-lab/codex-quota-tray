@@ -20,6 +20,7 @@ public sealed partial class TrayApplicationContext
     private readonly ToolStripMenuItem _exitMenuItem = new("退出");
     private readonly ToolStripMenuItem _windows = new("额度窗口");
     private readonly ToolStripMenuItem _quotaStyles = new("额度样式");
+    private readonly ToolStripMenuItem _background = new("背景图设置…");
     private readonly ToolStripMenuItem _charts = new("概览图表");
     private readonly Dictionary<ToolStripMenuItem, Func<bool>> _checks = [];
 
@@ -46,6 +47,11 @@ public sealed partial class TrayApplicationContext
         var appearance = new ToolStripMenuItem("外观");
         _menu.Items.Add(appearance);
         var options = appearance.DropDownItems;
+        foreach (var (name, theme) in new[] { ("刻度", PanelTheme.Dial), ("雾岭", PanelTheme.Ridge),
+            ("潮汐", PanelTheme.Tide), ("原版面板", PanelTheme.Original) })
+            Toggle(options, name, () => !_settings.ClassicLayout && _settings.PanelTheme == theme,
+                () => SelectPanelTheme(theme), false);
+        options.Add(new ToolStripSeparator());
         foreach (var (name, mode) in new[] { ("跟随系统", AppThemeMode.FollowSystem),
             ("白天", AppThemeMode.Light), ("夜间", AppThemeMode.Dark) })
             Toggle(options, name, () => _settings.ThemeMode == mode, () => SetTheme(mode));
@@ -55,7 +61,8 @@ public sealed partial class TrayApplicationContext
             ("原版圆环", QuotaStyle.OriginalRing), ("水位数字", QuotaStyle.WaterLevel) })
             Toggle(_quotaStyles.DropDownItems, name, () => _settings.QuotaStyle == style,
                 () => _settings.SetQuotaStyle(style));
-        options.Add("背景图设置…", null, (_, _) => ConfigureBackground());
+        _background.Click += (_, _) => ConfigureBackground();
+        options.Add(_background);
         Toggle(options, "经典布局", () => _settings.ClassicLayout, SwitchLayout, false);
         CreateChartMenus();
         var settings = new ToolStripMenuItem("设置");
@@ -171,7 +178,8 @@ public sealed partial class TrayApplicationContext
 
     private void SyncMenu()
     {
-        _quotaStyles.Visible = !_settings.ClassicLayout;
+        _quotaStyles.Visible = !_settings.ClassicLayout && _settings.PanelTheme == PanelTheme.Original;
+        _background.Visible = _settings.ClassicLayout || _settings.PanelTheme == PanelTheme.Original;
         SyncChartOptions();
         foreach (var pair in _checks)
         {
@@ -180,6 +188,18 @@ public sealed partial class TrayApplicationContext
             {
                 pair.Key.Enabled = false;
             }
+        }
+    }
+
+    private void SelectPanelTheme(PanelTheme theme)
+    {
+        if (_settings.PanelTheme == theme && !_settings.ClassicLayout) return;
+        if (_settings.PanelTheme != theme) _settings.SetPanelTheme(theme);
+        if (_settings.ClassicLayout) SwitchLayout();
+        else
+        {
+            if (theme == PanelTheme.Original) ApplyBackground();
+            if (Dashboard is { Visible: false } panel) panel.Update(s => s with { PanelTheme = theme });
         }
     }
 
@@ -228,6 +248,7 @@ public sealed partial class TrayApplicationContext
         {
             case DashAction.Refresh: await RefreshManuallyAsync(); break;
             case DashAction.SignIn: await LoginAsync(); break;
+            case DashAction.Playback: Change(() => _settings.SetScenePaused(!_settings.ScenePaused)); break;
             case DashAction.Theme:
                 Change(() => SetTheme(_theme == ResolvedTheme.Dark ? AppThemeMode.Light : AppThemeMode.Dark));
                 break;

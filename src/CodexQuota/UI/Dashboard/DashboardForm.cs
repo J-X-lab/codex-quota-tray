@@ -14,7 +14,7 @@ internal sealed partial class DashboardForm : Form
     private readonly ToolTip _tips = new() { InitialDelay = 480, ReshowDelay = 100, ShowAlways = true };
     private Bitmap? _layer;
     private WaterDigits? _water;
-    private bool LiveWater => State.Page == DashPage.Overview && State.QuotaStyle == QuotaStyle.WaterLevel &&
+    private bool LiveWater => !State.Themed && State.Page == DashPage.Overview && State.QuotaStyle == QuotaStyle.WaterLevel &&
         State.Snapshot?.RemainingPercent is > 0 and < 100;
     private Image? _wallpaper;
     private Bitmap? _defaultCover;
@@ -23,7 +23,10 @@ internal sealed partial class DashboardForm : Form
     private CoverScene _scene;
     private PaperTideScene? _tide;
     private long _tideStart;
-    private bool SeaOverview => _scene == CoverScene.PaperTide && State.Page == DashPage.Overview;
+    private bool SeaOverview => !State.Themed && _scene == CoverScene.PaperTide && State.Page == DashPage.Overview;
+    private readonly Stopwatch _landscapeTime = new();
+    private PanelLandscape? _landscape;
+    private bool Playing => _animate && State.HasLandscape && !State.ScenePaused;
     private long _valleyMinute;
     private bool _valleyDual;
     private int _overlay;
@@ -86,6 +89,7 @@ internal sealed partial class DashboardForm : Form
     {
         _work = work;
         _animate = animate && SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast;
+        if (State.HasLandscape && State.MotionAllowed != _animate) Update(s => s with { MotionAllowed = _animate });
         var first = !Visible;
         if (first)
         {
@@ -123,15 +127,17 @@ internal sealed partial class DashboardForm : Form
     {
         if (IsDisposed || Disposing) return;
         var next = update(State);
+        if (Visible && next.HasLandscape && next.MotionAllowed != _animate) next = next with { MotionAllowed = _animate };
         if (next.IsGemini && next.Page == DashPage.Account) next = next with { Page = DashPage.Overview };
         if (next == State) return;
         var changedProvider = next.Provider != State.Provider;
         if (changedProvider) Text = AccessibleName = $"{next.Provider} 额度";
         var newMinute = State.Now.ToUnixTimeSeconds() / 60 != next.Now.ToUnixTimeSeconds() / 60;
         var changedPage = State.Page != next.Page;
-        if (changedPage || changedProvider)
+        var changedDesign = State.PanelTheme != next.PanelTheme;
+        if (changedPage || changedProvider) CancelDevice();
+        if (changedPage || changedProvider || changedDesign)
         {
-            CancelDevice();
             FocusAction = null;
             _hover = null;
             Cursor = Cursors.Default;
@@ -143,12 +149,12 @@ internal sealed partial class DashboardForm : Form
         if (next.SelectedDay != null && (changedPage || changedAccount || next.Device == null))
             next = next.SelectDay(null);
         var nextLayout = DashboardLayout.Build(next);
-        var changedStyle = State.QuotaStyle != next.QuotaStyle;
+        var changedStyle = changedDesign || State.QuotaStyle != next.QuotaStyle;
         UpdateGauge(next, changedPage || changedAccount || changedStyle);
         if (changedPage || changedAccount || changedStyle || nextLayout.Height != LayoutMap.Height) EndTransition();
-        Probe = changedPage || changedAccount ? null : RemapProbe(next, nextLayout);
+        Probe = changedPage || changedAccount || changedDesign && Probe?.Locked != true ? null : RemapProbe(next, nextLayout);
         if (FocusAction is { } key && !nextLayout.Has(key)) FocusAction = null;
-        var blend = changedPage && !changedAccount && Visible && _animate && !_opening && _layer != null &&
+        var blend = changedPage && !changedDesign && !changedAccount && Visible && _animate && !_opening && _layer != null &&
             nextLayout.Height == LayoutMap.Height;
         if (blend)
         {
@@ -157,8 +163,22 @@ internal sealed partial class DashboardForm : Form
         }
         State = next;
         LayoutMap = nextLayout;
-        if (changedPage && SeaOverview) _tideStart = Environment.TickCount64;
-        if (newMinute && !Flying) StartFlight();
+        if (changedDesign)
+        {
+            _landscapeTime.Reset();
+            ReleaseLandscape();
+            ReleaseTide();
+            if (State.Themed)
+            {
+                _wallpaper?.Dispose();
+                _wallpaper = null;
+            }
+            ReleaseAlternateCover();
+            _defaultCover?.Dispose();
+            _defaultCover = null;
+        }
+        if ((changedPage || changedDesign) && SeaOverview) _tideStart = Environment.TickCount64;
+        if (changedDesign || newMinute && !Flying) StartFlight();
         UpdateDescription();
         Dirty();
         if (Visible) Fit();
@@ -170,6 +190,7 @@ internal sealed partial class DashboardForm : Form
         if (_theme == theme) return;
         BeginThemeTransition();
         _theme = theme;
+        ReleaseLandscape();
         if (_scene == CoverScene.Default) (_defaultCover, _alternateCover) = (_alternateCover, _defaultCover);
         if (!Visible) ReleaseAlternateCover();
         Dirty();
@@ -179,13 +200,13 @@ internal sealed partial class DashboardForm : Form
     // Start decoding only when the user approaches the switch. Never wait for a worker on the UI thread.
     private async void WarmAlternateCover()
     {
-        if (!Visible || _scene != CoverScene.Default || _wallpaper != null || _alternateCover != null || _loadingAlternateCover) return;
+        if (State.Themed || !Visible || _scene != CoverScene.Default || _wallpaper != null || _alternateCover != null || _loadingAlternateCover) return;
         var current = _theme;
         _loadingAlternateCover = true;
         try
         {
             var cover = await Task.Run(() => BackgroundSettingsService.LoadDefaultCover(current == ResolvedTheme.Dark));
-            if (IsDisposed || Disposing || !Visible || _scene != CoverScene.Default || _wallpaper != null || _theme != current || _alternateCover != null)
+            if (IsDisposed || Disposing || !Visible || State.Themed || _scene != CoverScene.Default || _wallpaper != null || _theme != current || _alternateCover != null)
                 cover.Dispose();
             else
                 _alternateCover = cover;
@@ -256,6 +277,20 @@ internal sealed partial class DashboardForm : Form
         _tide = null;
     }
 
+    private void ReleaseLandscape()
+    {
+        _landscape?.Dispose();
+        _landscape = null;
+    }
+
+    private void PaintLandscape(Graphics graphics)
+    {
+        var colors = DashboardColors.For(_theme, State.PanelTheme);
+        _landscape ??= PanelLandscape.Create(colors, LayoutMap.Hero.Size, _fit.Scale);
+        using var d = new DashCanvas(graphics, colors, _fit.Scale);
+        _landscape.Draw(d, LayoutMap.Hero, State, (float)_landscapeTime.Elapsed.TotalSeconds);
+    }
+
     private void PaintTide(Graphics graphics)
     {
         if (_tide == null) return;
@@ -278,7 +313,7 @@ internal sealed partial class DashboardForm : Form
         try
         {
             var fit = PopupFit.For(_work, DeviceDpi, LayoutMap.Height);
-            if (_fit.Scale != fit.Scale) { EndTransition(); Dirty(); }
+            if (_fit.Scale != fit.Scale) { EndTransition(); ReleaseLandscape(); Dirty(); }
             _fit = fit;
             if (Size != fit.Bounds.Size || (!_opening && Location != fit.Bounds.Location))
             {
@@ -330,12 +365,13 @@ internal sealed partial class DashboardForm : Form
 
     private void CaptureOutgoing()
     {
-        if (_layer != null && SeaOverview)
+        if (_layer != null && (SeaOverview || State.HasLandscape))
         {
             var frozen = new Bitmap(_layer.Width, _layer.Height, _layer.PixelFormat);
             using (var g = Graphics.FromImage(frozen))
             {
-                PaintTide(g);
+                if (State.HasLandscape) PaintLandscape(g);
+                else PaintTide(g);
                 g.DrawImageUnscaled(_layer, 0, 0);
             }
             _layer.Dispose();
@@ -357,12 +393,14 @@ internal sealed partial class DashboardForm : Form
         if (_fit.Scale <= 0) return;
         if (_layer == null)
         {
-            _layer = DashboardRenderer.Render(State, LayoutMap, _theme, _fit.Scale, CurrentCover(), _overlay, _placement,
+            _layer = DashboardRenderer.Render(State, LayoutMap, _theme, _fit.Scale, State.Themed ? null : CurrentCover(), _overlay, _placement,
                 usingDefault: _wallpaper == null, scene: _scene, deferGauge: _gaugeFrom != null || LiveWater,
-                deferCover: SeaOverview);
+                deferCover: SeaOverview || State.HasLandscape);
             RasterCount++;
         }
-        if (SeaOverview && e.ClipRectangle.IntersectsWith(ToClient(LayoutMap.Hero)))
+        if (State.HasLandscape && e.ClipRectangle.IntersectsWith(ToClient(LayoutMap.Hero)))
+            PaintLandscape(e.Graphics);
+        else if (SeaOverview && e.ClipRectangle.IntersectsWith(ToClient(LayoutMap.Hero)))
         {
             if (_animate && _outgoing == null)
                 _tide?.Draw(Environment.TickCount64 - _tideStart);
@@ -373,7 +411,7 @@ internal sealed partial class DashboardForm : Form
         if (LiveWater && _gaugeFrom == null && e.ClipRectangle.IntersectsWith(gaugeBounds))
             PaintWater(e.Graphics);
         var night = DrawTransition(e.Graphics);
-        using var d = new DashCanvas(e.Graphics, DashboardColors.For(_theme), _fit.Scale);
+        using var d = new DashCanvas(e.Graphics, DashboardColors.For(_theme, State.PanelTheme), _fit.Scale);
         if (_outgoing == null && _gaugeFrame.Moving && e.ClipRectangle.IntersectsWith(gaugeBounds))
         {
             if (_gaugeFrame.Changing)
@@ -384,7 +422,7 @@ internal sealed partial class DashboardForm : Form
         }
         if (_outgoing == null && Flying)
             ValleyScene.DrawBirds(d.G, LayoutMap.Hero, _flight.Elapsed.TotalMilliseconds / ValleyScene.FlightMs);
-        if (State.Page == DashPage.Overview && gaugeBounds.Contains(e.ClipRectangle)) return;
+        if (!State.Themed && State.Page == DashPage.Overview && gaugeBounds.Contains(e.ClipRectangle)) return;
         if (night.HasValue) DayNightSwitch.Draw(d, night.Value);
         DashboardRenderer.Overlay(d, LayoutMap, State, _hover, FocusAction, Probe,
             _animate && State.Busy ? Environment.TickCount64 % 960 * .375f : 0);
@@ -401,6 +439,8 @@ internal sealed partial class DashboardForm : Form
             _opening = false;
             _motion.Reset();
             _flight.Reset();
+            // Reopening the same design reuses its art, but never runs a timer while hidden.
+            _landscapeTime.Stop();
             SettleGauge();
             EndTransition();
             ReleaseAlternateCover();
@@ -441,6 +481,7 @@ internal sealed partial class DashboardForm : Form
             _wallpaper?.Dispose();
             _defaultCover?.Dispose();
             ReleaseTide();
+            ReleaseLandscape();
             ReleaseAlternateCover();
             _clock.Dispose();
             _timer.Dispose();

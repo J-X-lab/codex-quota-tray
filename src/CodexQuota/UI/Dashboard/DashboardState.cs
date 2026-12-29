@@ -8,7 +8,7 @@ namespace CodexQuota.UI.Dashboard;
 internal enum DashPage { Overview, Account, Device }
 internal enum DashAction
 {
-    Overview, Account, Device, Refresh, Pin, Close, Theme, SignIn,
+    Overview, Account, Device, Refresh, Pin, Close, Theme, SignIn, Playback,
     FiveHours, Weekly, QuotaHour, QuotaSix, QuotaDay, QuotaWeek, QuotaMonth, QuotaToday,
     CloudWeek, CloudMonth, CloudQuarter,
     LocalHour, LocalSix, LocalDay, LocalWeek, LocalMonth, LocalToday,
@@ -32,6 +32,11 @@ internal sealed record DashboardState
     internal bool ShowGeminiCredits => IsGemini && Snapshot != null && CreditsState != LoadState.Idle;
     internal DateTimeOffset Now { get; init; } = DateTimeOffset.Now;
     internal QuotaSnapshot? Snapshot { get; init; }
+    internal PanelTheme PanelTheme { get; init; }
+    internal bool Themed => PanelTheme != PanelTheme.Original;
+    internal bool HasLandscape => PanelTheme is PanelTheme.Ridge or PanelTheme.Tide;
+    internal bool MotionAllowed { get; init; } = true;
+    internal bool ScenePaused { get; init; }
     internal QuotaStyle QuotaStyle { get; init; } = QuotaStyle.AnimatedRing;
     internal bool ShowTextShadow { get; init; } = true;
     internal bool ShowQuota { get; init; } = true;

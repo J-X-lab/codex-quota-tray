@@ -69,8 +69,12 @@ internal static partial class DashboardRenderer
 
     private static void Benefits(DashCanvas d, Rectangle rect, DashboardState s)
     {
-        var y = rect.Y;
-        d.Round(rect, 10, d.C.Panel, d.C.Line);
+        var row = DashboardLayout.BenefitRowHeight(s);
+        // Centre the ticket glyph, text and context bar on the same baseline at either row height.
+        var y = rect.Y + (row - 30) / 2;
+        var left = s.Themed ? rect.Left : 32;
+        var right = s.Themed ? rect.Right : 366;
+        if (!s.Themed) d.Round(rect, 10, d.C.Panel, d.C.Line);
         if (s.ShowGeminiCredits)
         {
             var amount = s.CreditsState switch
@@ -79,21 +83,21 @@ internal static partial class DashboardRenderer
                 LoadState.Failed => "暂时无法查询",
                 _ => s.Credits?.Balance.ToString("N0") ?? "账号未提供"
             };
-            d.Label("可用 AI 积分", 32, y, 135, 30, 12, d.C.Text);
-            d.Label(amount, 165, y, 201, 30, 12, s.Credits == null ? d.C.Muted : d.C.Accent, true, Right);
-            y += 30;
+            d.Label("可用 AI 积分", left, y, 135, 30, 12, d.C.Text);
+            d.Label(amount, 165, y, right - 165, 30, 12, s.Credits == null ? d.C.Muted : d.C.Accent, true, Right);
+            y += row;
         }
         if (s.RecentContext is { } context)
         {
-            d.Label($"最近会话 · {context.ObservedAt.LocalDateTime:HH:mm}", 32, y, 132, 30, 12, d.C.Text);
+            d.Label($"最近会话 · {context.ObservedAt.LocalDateTime:HH:mm}", left, y, 132, 30, 12, d.C.Text);
             d.Track(new(165, y + 13, 83, 4), context.UsedPercent / 100d, d.C.Soft, d.C.Token);
-            d.Label($"上下文已用 {context.UsedPercent}%", 252, y, 114, 30, 12, d.C.Text, true, Right);
-            y += 30;
+            d.Label($"上下文已用 {context.UsedPercent}%", 252, y, right - 252, 30, 12, d.C.Text, true, Right);
+            y += row;
         }
         if (s.ExpiredBatch)
         {
-            d.Label("重置券  ·  数量待同步", 32, y, 260, 30, 12, d.C.Warning, true);
-            y += 30;
+            d.Label("重置券  ·  数量待同步", left, y, 260, 30, 12, d.C.Warning, true);
+            y += row;
         }
         else if (s.HasVoucher)
         {
@@ -101,19 +105,19 @@ internal static partial class DashboardRenderer
             var expiry = benefits.NextResetExpiry;
             var soon = expiry - s.Now <= TimeSpan.FromDays(3);
             var color = soon ? d.C.Warning : d.C.Accent;
-            d.Round(new(31, y + 9, 16, 12), 3, color);
-            d.Dot(31, y + 15, 2, d.C.Panel);
-            d.Dot(47, y + 15, 2, d.C.Panel);
-            d.Line(d.C.Panel, 41, y + 12, 41, y + 18);
-            d.Label($"重置券  × {benefits.ResetCount}", 56, y, 135, 30, 12, color, true);
+            d.Round(new(left - 1, y + 9, 16, 12), 3, color);
+            d.Dot(left - 1, y + 15, 2, d.C.Panel);
+            d.Dot(left + 15, y + 15, 2, d.C.Panel);
+            d.Line(d.C.Panel, left + 9, y + 12, left + 9, y + 18);
+            d.Label($"重置券  × {benefits.ResetCount}", left + 24, y, 135, 30, 12, color, true);
             d.Label(expiry is null ? "可用" : $"{(benefits.ResetCount > 1 ? "最早 " : "")}{expiry.Value.LocalDateTime:MM/dd HH:mm} 到期",
-                176, y, 190, 30, 12, color, false, Right);
-            y += 30;
+                176, y, right - 176, 30, 12, color, false, Right);
+            y += row;
         }
         if (s.Snapshot?.Benefits?.CreditBalance is > 0 and { } credit)
         {
-            d.Label("可用积分", 32, y, 135, 30, 12, d.C.Text);
-            d.Label($"{credit:0.##}", 211, y, 155, 30, 12, d.C.Text, true, Right);
+            d.Label("可用积分", left, y, 135, 30, 12, d.C.Text);
+            d.Label($"{credit:0.##}", 211, y, right - 211, 30, 12, d.C.Text, true, Right);
         }
     }
 }

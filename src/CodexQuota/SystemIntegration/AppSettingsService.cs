@@ -24,6 +24,8 @@ public sealed class AppSettingsService
     public QuotaProvider Provider { get; private set; }
 
     public AppThemeMode ThemeMode { get; private set; }
+    internal PanelTheme PanelTheme { get; private set; }
+    internal bool ScenePaused { get; private set; }
 
     public bool ShowUsageHistory { get; private set; }
     internal bool ShowGeminiCredits { get; private set; }
@@ -49,6 +51,8 @@ public sealed class AppSettingsService
         RefreshInterval = ReadRefreshInterval();
         Provider = ParseEnum(ReadSafely("QuotaProvider"), QuotaProvider.Codex);
         ThemeMode = ParseEnum(ReadSafely("ThemeMode"), AppThemeMode.FollowSystem);
+        PanelTheme = ParseEnum(ReadSafely("PanelTheme"), PanelTheme.Original);
+        ScenePaused = ReadBoolean("ScenePaused", defaultValue: false);
         ReadChartSettings();
         ShowGeminiCredits = ReadBoolean("ShowGeminiCredits", defaultValue: false);
         ClassicLayout = ReadBoolean("ClassicLayout", defaultValue: false);
@@ -96,6 +100,18 @@ public sealed class AppSettingsService
     {
         WriteEnum("ThemeMode", value);
         ThemeMode = value;
+    }
+
+    internal void SetPanelTheme(PanelTheme value)
+    {
+        WriteEnum("PanelTheme", value);
+        PanelTheme = value;
+    }
+
+    internal void SetScenePaused(bool value)
+    {
+        WriteBoolean("ScenePaused", value);
+        ScenePaused = value;
     }
 
     internal void SetShowGeminiCredits(bool value)
