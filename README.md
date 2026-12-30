@@ -4,7 +4,7 @@
 
 ## 试用 v2.0
 
-从 [Preview 19 发布页](https://github.com/J-X-lab/codex-quota-tray/releases/tag/v2.0.0-preview.19) 下载 `CodexQuota-net8-x64.exe`，需要 x64 .NET 8 Windows Desktop Runtime。从旧版托盘菜单选择“退出”，再运行新文件。程序保持单实例，重复启动只会唤起已有实例。试用版沿用原设置、账号登录和额度采样，不修改开机启动项。
+从 [Preview 20 发布页](https://github.com/J-X-lab/codex-quota-tray/releases/tag/v2.0.0-preview.20) 下载 `CodexQuota-net8-x64.exe`，需要 x64 .NET 8 Windows Desktop Runtime。从旧版托盘菜单选择“退出”，再运行新文件。程序保持单实例，重复启动只会唤起已有实例。试用版沿用原设置、账号登录和额度采样，不修改开机启动项。
 
 默认使用 Codex。只用 Codex 的用户无需安装其他工具。要查看 Gemini 编程额度，请参阅[切换 Codex 和 Gemini](#切换-codex-和-gemini)。
 
@@ -49,7 +49,7 @@
 - 详情卡弹出时使用短暂淡入和轻微上移动画，隐藏仍立即完成。
 - 默认情况下，新版顶部封面随主题切换。白天显示“晨光山景”，夜间显示“落日山景”。选择“跟随系统”时随 Windows 应用主题自动切换，图表和页脚保持纯色。升级时保留已有的自选图片。两种布局共享图片副本，明暗设置分开保存。经典布局没有自选图时使用纯色背景。
 - Windows 支持时使用原生圆角；不可用时自动使用 WinForms 圆角区域回退。
-- “额度使用”曲线右上角显示所选时段的累计用量。区间开始时已用的额度不计入，跨重置时累加各周期的用量。例如从 81% 升至 95%，重置后又用了 85%，区间用量为 99%。统计会过滤稳定读数中短暂出现的单个异常零值。重置处用浅灰虚线标记，过于接近的重置会共用一条虚线。
+- “额度使用”曲线右上角显示所选时段的累计用量。区间开始时已用的额度不计入，跨重置时累加各周期的用量。例如从 81% 升至 95%，重置后又用了 85%，区间用量为 99%。读数短暂归零后，如果很快回到原周期和相近的用量，统计和曲线会过滤这次异常，保留原始记录。重置处用浅灰虚线标记，过于接近的重置会共用一条虚线。
 
 ## 前置条件
 
@@ -116,15 +116,15 @@ Gemini 模式需要 [Antigravity CLI](https://antigravity.google/docs/cli/comman
 
 ### 为其他用户准备发布包
 
-运行 `scripts\package-release.ps1` 会在 `artifacts\releases\v2.0.0-preview.19\` 生成本地构建文件，不会上传文件或覆盖已有发布目录。对外发布只需上传 `CodexQuota-net8-x64.exe`。后续发布请递增版本号。
+运行 `scripts\package-release.ps1` 会在 `artifacts\releases\v2.0.0-preview.20\` 生成本地构建文件，不会上传文件或覆盖已有发布目录。对外发布只需上传 `CodexQuota-net8-x64.exe`。后续发布请递增版本号。
 
 公开下载默认使用源码仓库。若源码仓库为私有，可另建一个仅放 EXE 的公开仓库，给用户分发的第一版和后续版本都指定相同的 `-ReleaseRepository`。例如下面的命令中需将 `OWNER/PUBLIC-REPO` 替换为你控制的公开仓库。
 
 ```powershell
-.\scripts\package-release.ps1 -Version 2.0.0-preview.19 -ReleaseRepository OWNER/PUBLIC-REPO
+.\scripts\package-release.ps1 -Version 2.0.0-preview.20 -ReleaseRepository OWNER/PUBLIC-REPO
 ```
 
-在该仓库创建同版本 GitHub Release，标签使用 `v2.0.0-preview.19` 并勾选预发布，正式版使用如 `v2.0.1` 的标签并取消预发布。上传时保留附件原文件名。已分发的程序只查询构建时指定的下载仓库。公开仓库只需提供成品，无需公开源码或分发访问令牌。
+在该仓库创建同版本 GitHub Release，标签使用 `v2.0.0-preview.20` 并勾选预发布，正式版使用如 `v2.0.1` 的标签并取消预发布。上传时保留附件原文件名。已分发的程序只查询构建时指定的下载仓库。公开仓库只需提供成品，无需公开源码或分发访问令牌。
 
 ### 调整原版面板的顶部封面
 

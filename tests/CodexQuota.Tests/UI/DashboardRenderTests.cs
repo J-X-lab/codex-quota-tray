@@ -124,6 +124,52 @@ public class DashboardRenderTests
         Assert.Equal(mid.AddMinutes(5).UtcTicks, reset.Key);
     }
 
+    [Theory]
+    [InlineData(QuotaHistoryRange.Today)]
+    [InlineData(QuotaHistoryRange.Hours6)]
+    public void TemporaryZeroDeadlinesLeaveOnlyTheConfirmedResetOnTheDial(QuotaHistoryRange range)
+    {
+        var now = new DateTimeOffset(2026, 12, 22, 10, 12, 0, TimeSpan.FromHours(8));
+        var (start, end) = QuotaHistoryService.GetRange(range, now, BeijingTime.Zone);
+        var oldDeadline = now.AddDays(6);
+        var reset = now.AddMinutes(-24);
+        var deadline = reset.AddDays(7);
+        var samples = new List<QuotaHistorySample>();
+        for (var at = start; at <= end; at = at.AddMinutes(1))
+        {
+            var minute = (int)(at - reset).TotalMinutes;
+            if (minute is -9 or -7 or -4)
+                samples.Add(new(at, 0, at.AddDays(7)));
+            else if (minute < 0)
+                samples.Add(new(at, minute switch { < -40 => 16, < -19 => 17, < -3 => 18, _ => 19 }, oldDeadline));
+            else
+                samples.Add(new(at, minute switch { < 5 => 0, < 21 => 1, _ => 2 }, deadline));
+        }
+        var trend = QuotaHistoryTrends.Create(samples);
+        var snapshot = Pro with { UsedPercent = 2, RemainingPercent = 98, ObservedAt = now, ResetsAt = deadline };
+        var state = State(snapshot) with
+        {
+            PanelTheme = PanelTheme.Dial, QuotaRange = range, Now = now, Resets = trend.ResetCount,
+            QuotaPlot = PlotSeries.Quota(trend, start, end, BeijingTime.Zone)
+        };
+        var layout = DashboardLayout.Build(state);
+        using var frame = DashboardRenderer.Render(state, layout, ResolvedTheme.Light, 1f);
+        var plot = layout.Plots.Single(p => p.Kind == PlotKind.Quota);
+        using var chart = frame.Clone(new Rectangle(0, plot.Card.Y, frame.Width, plot.Card.Height), frame.PixelFormat);
+        Save(chart, $"WeeklyReset-{range}");
+
+        Assert.Equal(1, state.Resets);
+        Assert.Equal(5d, state.QuotaPlot.RangeUsage);
+        Assert.Equal(reset.UtcTicks, Assert.Single(state.QuotaPlot.Points, p => p.BreakBefore).Key);
+        // The brown trace must not cross the middle of the plot at any of the dips.
+        var r = plot.Bounds;
+        for (var x = r.Left; x < r.Right; x++)
+        {
+            var pixel = frame.GetPixel(x, r.Top + r.Height / 3);
+            Assert.True(pixel.R - pixel.B < 60);
+        }
+    }
+
     [Fact]
     public void SameWindowCorrectionLeavesAGapWithoutAddingAReset()
     {

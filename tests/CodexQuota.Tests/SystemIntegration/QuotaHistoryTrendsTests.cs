@@ -84,6 +84,55 @@ public sealed class QuotaHistoryTrendsTests
     }
 
     [Fact]
+    public void ReturningToAnActiveDeadlineCorrectsOnlyTheVisiblePartOfTheDip()
+    {
+        var samples = new[]
+        {
+            Point(0, 16, 90), Point(1, 18, 90), Point(2, 0, 302), Point(3, 0, 303),
+            Point(4, 19, 90), Point(5, 19, 90), Point(6, 0, 306), Point(7, 2, 306)
+        };
+        var complete = QuotaHistoryTrends.Create(samples);
+        Assert.Equal([16, 18, 19, 19, 0, 2], complete.Points.Select(s => s.UsedPercent));
+        Assert.Equal(5d, complete.UsagePercent);
+        Assert.Equal(1, complete.ResetCount);
+
+        // An incomplete query must not peek at the later recovery.
+        var pending = QuotaHistoryTrends.FromRange(samples, 0, 4, 640);
+        Assert.Equal(1, pending.ResetCount);
+        Assert.Equal(samples[3], pending.Points[^1]);
+        foreach (var start in new[] { 2, 3 })
+        {
+            var tail = QuotaHistoryTrends.FromRange(samples, start, samples.Length - start, 3,
+                samples[3].ObservedAt.UtcTicks);
+            Assert.Equal(samples.Length - start, tail.SampleCount);
+            Assert.Equal(samples[4], tail.Points[0]);
+            Assert.Equal(1, tail.ResetCount);
+            Assert.Equal(2d, tail.UsagePercent);
+        }
+    }
+
+    [Fact]
+    public void OnlyBriefUnconfirmedDeadlineChangesCanBeDiscarded()
+    {
+        QuotaHistorySample[][] keep =
+        [
+            [Point(0, 18, 90), Point(1, 0, 301), Point(2, 18, 301)], // new cycle confirmed
+            [Point(0, 18, 90), Point(1, 0, 301), Point(2, 0, 301), Point(3, 18, 90)], // stable zero deadline
+            [Point(0, 18, 2), Point(1, 0, 301), Point(2, 18, 2)], // original cycle expired
+            [Point(0, 18, 90), Point(1, 0, 301), Point(2, 1, 90)], // reading did not recover
+            [Point(0, 18, 90), Point(1, 0, 301), Point(20, 18, 90)], // long gap after zero
+            [Point(0, 18, 90), Point(20, 0, 320), Point(21, 18, 90)], // long gap before zero
+            [Point(0, 18), Point(1, 0, 301), Point(2, 18)] // no known original deadline
+        ];
+        foreach (var samples in keep)
+        {
+            var trend = QuotaHistoryTrends.Create(samples);
+            Assert.Equal(samples, trend.Points);
+            Assert.Equal(1, trend.ResetCount);
+        }
+    }
+
+    [Fact]
     public void MatchingPercentagesDoNotHideConfirmedResetsOrLongGaps()
     {
         var rollover = QuotaHistoryTrends.Create([

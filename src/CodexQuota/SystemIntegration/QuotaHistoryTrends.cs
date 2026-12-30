@@ -50,7 +50,7 @@ public static class QuotaHistoryTrends
 
         // Apply the same correction to the baseline, totals, reset markers and sampled chart.
         var sampleCount = count;
-        if (WithoutIsolatedZeros(series, start, count) is { } corrected)
+        if (WithoutTransientZeros(series, start, count) is { } corrected)
         {
             series = corrected;
             start = 0;
@@ -84,42 +84,61 @@ public static class QuotaHistoryTrends
         return new QuotaHistoryTrend(Array.AsReadOnly(points), used, sampleCount, resets);
     }
 
-    private static List<QuotaHistorySample>? WithoutIsolatedZeros(
+    private static List<QuotaHistorySample>? WithoutTransientZeros(
         IReadOnlyList<QuotaHistorySample> series, int start, int count)
     {
-        // A lone zero in a steady run can make the return to the old value look like
-        // a whole new cycle. Look behind the range for context, never beyond its end.
+        // Only a recovery inside the range can disprove a reset. Look behind the
+        // left edge for context, but never include that usage in the baseline.
         var end = start + count;
+        var copyFrom = start;
         List<QuotaHistorySample>? result = null;
-        for (var i = start; i < end; i++)
+        for (var i = start + 1; i < end; i++)
         {
-            var sample = series[i];
-            if (sample.UsedPercent == 0 && i > 0 && i + 1 < end && IsIsolatedZero(i))
-            {
-                if (result == null)
-                {
-                    result = new(count - 1);
-                    for (var j = start; j < i; j++) result.Add(series[j]);
-                }
-                continue;
-            }
-            result?.Add(sample);
+            if (series[i - 1].UsedPercent != 0 || series[i].UsedPercent == 0) continue;
+            var first = i - 1;
+            while (first > 0 && series[first - 1].UsedPercent == 0 &&
+                series[i].ObservedAt - series[first - 1].ObservedAt <= ZeroRecoveryWindow)
+                first--;
+            if (first == 0 || !IsTransient(first, i)) continue;
+
+            result ??= new(count - 1);
+            for (; copyFrom < first; copyFrom++) result.Add(series[copyFrom]);
+            copyFrom = i;
         }
+        if (result != null)
+            for (; copyFrom < end; copyFrom++) result.Add(series[copyFrom]);
         return result;
 
-        bool IsIsolatedZero(int index)
+        bool IsTransient(int first, int recovery)
         {
-            var before = series[index - 1];
-            var after = series[index + 1];
-            if (before.UsedPercent == 0 || before.UsedPercent != after.UsedPercent ||
-                after.ObservedAt - before.ObservedAt > ZeroRecoveryWindow ||
-                before.ResetsAt != series[index].ResetsAt || before.ResetsAt != after.ResetsAt ||
+            var before = series[first - 1];
+            var after = series[recovery];
+            if (before.UsedPercent == 0 || before.ResetsAt != after.ResetsAt ||
                 before.ResetsAt <= after.ObservedAt)
                 return false;
 
-            // Require a third matching reading on either side of the dip.
-            return index >= 2 && series[index - 2].UsedPercent == before.UsedPercent ||
-                index + 2 < end && series[index + 2].UsedPercent == after.UsedPercent;
+            var zero = series[first];
+            // A provisional zero can push the deadline forward on every poll,
+            // then return to the original active cycle with a little more usage.
+            // A repeated, fixed new deadline is evidence of a real reset.
+            if (zero.ResetsAt > before.ResetsAt)
+            {
+                if (zero.ObservedAt - before.ObservedAt > ZeroRecoveryWindow ||
+                    after.ObservedAt - zero.ObservedAt > ZeroRecoveryWindow ||
+                    Math.Abs(after.UsedPercent - before.UsedPercent) > SameCycleCorrectionPoints)
+                    return false;
+                for (var j = first + 1; j < recovery; j++)
+                    if (!(series[j].ResetsAt > series[j - 1].ResetsAt)) return false;
+                return true;
+            }
+
+            // With identical or missing deadlines, require a single dip and
+            // a third matching reading on either side as independent evidence.
+            return recovery == first + 1 && zero.ResetsAt == before.ResetsAt &&
+                after.ObservedAt - before.ObservedAt <= ZeroRecoveryWindow &&
+                before.UsedPercent == after.UsedPercent &&
+                (first >= 2 && series[first - 2].UsedPercent == before.UsedPercent ||
+                 recovery + 1 < end && series[recovery + 1].UsedPercent == after.UsedPercent);
         }
     }
 
