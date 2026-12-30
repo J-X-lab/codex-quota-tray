@@ -77,7 +77,7 @@ internal static partial class DashboardRenderer
 
     private static void ThemedHeader(DashCanvas d, DashboardState s)
     {
-        var c = d.C;
+        var c = d.C.Header(s.Now);
         d.Round(new(22, 15, 24, 24), 6.5f, c.Primary);
         if (s.IsGemini)
         {
@@ -101,7 +101,7 @@ internal static partial class DashboardRenderer
         if (string.IsNullOrWhiteSpace(tier)) return;
         var x = s.IsGemini ? 130 : 119;
         d.Line(Color.FromArgb(100, c.Muted), x, 22, x, 33, 1 / d.Scale);
-        d.Label(tier, x + 10, 13, 247 - x, 30, 12, c.Text, latin: true);
+        d.Label(tier, x + 10, 13, 247 - x, 30, 12, s.PanelTheme == PanelTheme.Ridge ? c.Primary : c.Text, latin: true);
     }
 
     private static void ThemedStats(DashCanvas d, Rectangle r, DashboardState s)

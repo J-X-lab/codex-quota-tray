@@ -13,7 +13,7 @@ internal static partial class DashboardRenderer
         var name = target.Title;
         var action = target.Action;
         var selected = target.Selected;
-        var c = d.C;
+        var c = action is DashAction.Pin or DashAction.Close ? d.C.Header(s.Now) : d.C;
         if (s.Themed && DrawThemedButton(d, target, s, rotation)) return;
         switch (action)
         {

@@ -10,11 +10,16 @@ internal abstract class PanelLandscape(DashboardColors colors, Size size, float 
 {
     internal const int FrameMs = 42;
     private readonly List<Bitmap> _layers = [];
+    private readonly bool _ridge = colors.Design == SystemIntegration.PanelTheme.Ridge;
+    private Bitmap? _grain;
     private Point _origin;
     protected readonly int W = size.Width, H = size.Height;
-    protected readonly bool Night = colors.Dark;
     protected readonly Color Paper = colors.Canvas;
+    internal long Minute { get; private set; } = long.MinValue;
+    protected LandscapeLight Light { get; private set; }
+    protected PointF Orb { get; private set; }
     protected abstract void Build();
+    protected abstract void Relight();
     protected abstract void Paint(DashCanvas d, DashboardState s, float seconds);
 
     internal static PanelLandscape Create(DashboardColors colors, Size size, float scale)
@@ -35,6 +40,14 @@ internal abstract class PanelLandscape(DashboardColors colors, Size size, float 
 
     internal void Draw(DashCanvas d, Rectangle hero, DashboardState state, float seconds)
     {
+        var minute = state.Now.ToUnixTimeSeconds() / 60;
+        if (Minute != minute)
+        {
+            Light = LandscapeLight.At(state.Now);
+            Orb = Light.Position(_ridge, W, H);
+            Relight();
+            Minute = minute;
+        }
         var saved = d.G.Save();
         _origin = new((int)Floor(hero.Left * scale), (int)Floor(hero.Top * scale));
         d.G.SetClip(hero, CombineMode.Intersect);
@@ -43,28 +56,36 @@ internal abstract class PanelLandscape(DashboardColors colors, Size size, float 
         d.G.Restore(saved);
     }
 
-    // Static art is rasterised only on creation. Use at least 1.5 samples for fine branches.
-    protected Bitmap Layer(Action<Graphics> render, int width = 0, int height = 0, int cropTop = 0)
+    // Repaint the same device-resolution surfaces when the clock changes.
+    protected Bitmap Surface(int width, int height) => Allocate(width, height, scale);
+
+    private Bitmap Allocate(int width, int height, float sampling)
     {
-        var sampling = width == 0 ? Math.Clamp(scale, 1.5f, 3f) : scale;
-        if (height == 0) height = H - cropTop;
-        var image = new Bitmap((int)Ceiling((width == 0 ? W : width) * sampling),
+        var image = new Bitmap((int)Ceiling(width * sampling),
             (int)Ceiling(height * sampling), PixelFormat.Format32bppPArgb);
         _layers.Add(image);
-        using (var g = Graphics.FromImage(image))
-        {
-            g.ScaleTransform(sampling, sampling);
-            if (cropTop > 0) g.TranslateTransform(0, -cropTop);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            render(g);
-        }
-        if (width != 0 || sampling == scale) return image;
+        return image;
+    }
 
-        // Full-width layers never move. Keep a device-size copy instead of filtering all
-        // four layers again on every animation frame at fractional monitor scales.
-        var native = new Bitmap((int)Ceiling(W * scale), (int)Ceiling(height * scale), PixelFormat.Format32bppPArgb);
-        _layers.Add(native);
+    protected void Repaint(Bitmap image, Action<Graphics> render, int cropTop = 0, float? sampling = null)
+    {
+        using var g = Graphics.FromImage(image);
+        g.Clear(Color.Transparent);
+        g.ScaleTransform(sampling ?? scale, sampling ?? scale);
+        if (cropTop > 0) g.TranslateTransform(0, -cropTop);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        render(g);
+    }
+
+    // Static art is rasterised only on creation. Use at least 1.5 samples for fine branches.
+    protected Bitmap Silhouette(Action<Graphics> render, int cropTop)
+    {
+        var sampling = Math.Clamp(scale, 1.5f, 3f);
+        var image = Allocate(W, H - cropTop, sampling);
+        Repaint(image, render, cropTop, sampling);
+        if (sampling == scale) return image;
+        var native = Surface(W, H - cropTop);
         using (var g = Graphics.FromImage(native))
         {
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -103,29 +124,59 @@ internal abstract class PanelLandscape(DashboardColors colors, Size size, float 
         g.FillPath(brush, path);
     }
 
-    protected void Grain(Graphics g, int seed)
+    protected void SkyLight(Graphics g, float reach)
+    {
+        var (x, y) = (Orb.X, Orb.Y);
+        var strength = Light.Strength;
+        var halo = Light.Moon ? Rgb(0xA2CFFF) : Light.Tone(0xFFE4A6, 0xFFA355, 0xFFA355, 0xFFCE83);
+        var core = Light.Moon ? Rgb(0xCBE4FF) : Rgb(0xFFF9CE);
+        Glow(g, x, y, reach, reach, Color.FromArgb((int)((Light.Moon ? 74 : 189) * strength), halo));
+        Glow(g, x, y, reach * .5f, reach * .5f, Color.FromArgb((int)((Light.Moon ? 99 : 218) * strength), core));
+    }
+
+    protected void Disc(Graphics g, float radius, Color sunTop, Color sunBottom)
+    {
+        var (x, y) = (Orb.X, Orb.Y);
+        var opacity = (int)(Light.Strength * 255);
+        var top = Color.FromArgb(opacity, Light.Moon ? Rgb(0xFFFFF8) : sunTop);
+        var bottom = Color.FromArgb(opacity, Light.Moon ? Rgb(0xDCEBFF) : sunBottom);
+        using var disc = new LinearGradientBrush(new PointF(x, y - radius - 1), new PointF(x, y + radius + 1), top, bottom);
+        g.FillEllipse(disc, x - radius, y - radius, 2 * radius, 2 * radius);
+    }
+
+    private Bitmap CreateGrain(int seed)
     {
         var random = new Random(seed);
-        using var tile = new Bitmap(87, 87);
+        var size = (int)Ceiling(58 * scale);
+        using var tile = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
         for (var y = 0; y < tile.Height; y++)
         for (var x = 0; x < tile.Width; x++)
             tile.SetPixel(x, y, Color.FromArgb(random.Next(9), random.Next(2) == 0 ? Color.White : Color.Black));
-        using var grain = new TextureBrush(tile);
-        grain.ScaleTransform(.67f, .67f);
-        var previous = g.InterpolationMode;
-        g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        g.FillRectangle(grain, -1, -1, W + 2, H + 2);
-        g.InterpolationMode = previous;
+        var grain = Surface(W, H);
+        using var g = Graphics.FromImage(grain);
+        for (var y = 0; y < grain.Height; y += size)
+        for (var x = 0; x < grain.Width; x += size)
+            g.DrawImageUnscaled(tile, x, y);
+        return grain;
+    }
+
+    protected void Grain(Graphics g, int seed)
+    {
+        _grain ??= CreateGrain(seed);
+        var saved = g.Save();
+        g.ResetTransform();
+        g.DrawImageUnscaled(_grain, 0, 0);
+        g.Restore(saved);
     }
 
     protected void Stars(Graphics g, Random random, int count, float horizon)
     {
-        if (!Night) return;
+        if (Light.Night <= 0) return;
         using var brush = new SolidBrush(Color.Empty);
         for (var i = 0; i < count; i++)
         {
             var radius = random.NextSingle() * .6f;
-            brush.Color = Color.FromArgb(random.Next(65, 174), Rgb(0xFFFAD9));
+            brush.Color = Color.FromArgb((int)(Light.Night * random.Next(65, 174)), Rgb(0xFFFAD9));
             g.FillEllipse(brush, random.NextSingle() * W, random.NextSingle() * horizon, radius * 2, radius * 2);
         }
     }
@@ -168,10 +219,11 @@ internal abstract class PanelLandscape(DashboardColors colors, Size size, float 
         var phase = (t / (coastal ? 16.5f : 19.5f) + .55f) % 1;
         var lead = 1.084f - .657f * phase;
         var alpha = Math.Clamp((lead - (coastal ? .55f : .53f)) / .105f, 0, 1) * Math.Clamp((1.07f - lead) / .08f, 0, 1);
+        alpha *= 1 - Light.Night;
         if (alpha < .01f) return;
         var y = coastal ? .18f + .065f * Sin(phase * 4.1f) : .39f - .106f * phase + .014f * Cos(phase * 9);
         var factor = (coastal ? .72f : .93f) * (1.12f - .28f * phase);
-        var ink = Rgb(Night ? 0xE2E4DC : coastal ? 0x152E49 : 0x324744);
+        var ink = Rgb(coastal ? 0x152E49 : 0x324744);
         using var pen = new Pen(Color.FromArgb((int)(alpha * 212), ink), 1.13f)
             { StartCap = LineCap.Round, EndCap = LineCap.Round };
         foreach (var bird in Flock)

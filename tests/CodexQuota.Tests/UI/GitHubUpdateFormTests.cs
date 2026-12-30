@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Net;
 using System.Text.Json;
@@ -16,10 +17,13 @@ public sealed class GitHubUpdateFormTests
     {
         DashboardFormTests.Sta(() =>
         {
-            var handler = new InterruptedUpdate();
+            var target = typeof(GitHubUpdate).Assembly.Location;
+            var version = FileVersionInfo.GetVersionInfo(target).ProductVersion!;
+            var preview = version.Split('+')[0].Contains("-preview.", StringComparison.Ordinal);
+            var handler = new InterruptedUpdate(preview);
             using var client = new HttpClient(handler);
-            using var source = new GitHubUpdate(false, false, new GitHubReleases(client, new NoWait()));
-            using var form = new GitHubUpdateForm(ResolvedTheme.Light, typeof(GitHubUpdate).Assembly.Location, source, default);
+            using var source = new GitHubUpdate(false, preview, new GitHubReleases(client, new NoWait()));
+            using var form = new GitHubUpdateForm(ResolvedTheme.Light, target, source, default);
             form.Show();
             Application.DoEvents();
             var button = form.Controls.OfType<Button>().Single(b => b.Text == "重新检查");
@@ -54,7 +58,7 @@ public sealed class GitHubUpdateFormTests
         public Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    private sealed class InterruptedUpdate : HttpMessageHandler
+    private sealed class InterruptedUpdate(bool preview) : HttpMessageHandler
     {
         internal int Requests { get; private set; }
 
@@ -66,7 +70,11 @@ public sealed class GitHubUpdateFormTests
             {
                 var asset = new { id = 10, name = "CodexQuota-net8-x64.exe", state = "uploaded", size = 42,
                     digest = "sha256:" + new string('0', 64) };
-                var release = new { tag_name = "v99.0.0", draft = false, prerelease = false, assets = new[] { asset } };
+                var release = new
+                {
+                    tag_name = preview ? "v99.0.0-preview.1" : "v99.0.0",
+                    draft = false, prerelease = preview, assets = new[] { asset }
+                };
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = new StringContent(JsonSerializer.Serialize(new[] { release })) });
             }

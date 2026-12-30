@@ -4,17 +4,19 @@
 
 ## 试用 v2.0
 
-从 [Preview 18 发布页](https://github.com/J-X-lab/codex-quota-tray/releases/tag/v2.0.0-preview.18) 下载 `CodexQuota-net8-x64.exe`，需要 x64 .NET 8 Windows Desktop Runtime。从旧版托盘菜单选择“退出”，再运行新文件。程序保持单实例，重复启动只会唤起已有实例。试用版沿用原设置、账号登录和额度采样，不修改开机启动项。
+从 [Preview 19 发布页](https://github.com/J-X-lab/codex-quota-tray/releases/tag/v2.0.0-preview.19) 下载 `CodexQuota-net8-x64.exe`，需要 x64 .NET 8 Windows Desktop Runtime。从旧版托盘菜单选择“退出”，再运行新文件。程序保持单实例，重复启动只会唤起已有实例。试用版沿用原设置、账号登录和额度采样，不修改开机启动项。
 
 默认使用 Codex。只用 Codex 的用户无需安装其他工具。要查看 Gemini 编程额度，请参阅[切换 Codex 和 Gemini](#切换-codex-和-gemini)。
 
-### 面板主题（Preview 18）
+### 面板主题
 
 右键托盘数字，打开 **外观**，直接选择 **刻度**、**雾岭** 或 **潮汐**。三种主题都支持 Codex 和 Gemini，切换标签时保持弹窗大小和位置。切换主题会保留白天、夜间或跟随系统的偏好，重启后仍使用上次选择。
 
 - **刻度**用一百根刻线显示剩余额度。账号统计和本机分析右侧的表盘与下方柱状图联动。悬停查看，点击锁定，左右键切换，再点同一点或按 Esc 取消。日统计只把北京时间当天标为“今日”。
-- **雾岭**有沿山谷移动的薄雾、飞鸟和日月。**潮汐**有分层海浪、水位数字和灯塔扫光。可在底部暂停或播放，收起面板后动画自动停止。系统禁用动画或开启高对比度时显示静态画面。
+- **雾岭**有山间薄雾和飞鸟。**潮汐**有分层海浪、水位数字和灯塔扫光。底部可暂停或播放。收起面板、系统禁用动画或开启高对比度时，动画自动停止。
 - **原版面板**保留原来的额度样式、背景图及阴影设置。已有安装默认沿用原外观。在经典布局中选择任一面板主题，会回到带标签页的面板。
+
+从 Preview 19 起，雾岭和潮汐按北京时间逐分钟更新天色、日月位置和光照，潮汐的水面倒影也随之移动。每天约 06:00 日出、18:00 日落，夜晚月亮沿弧线跨过午夜。场景使用固定时段，不读取地理位置。切换界面深浅色或暂停雾气、飞鸟、波浪等动画，日照仍跟随时钟。再次打开面板时直接显示当前时刻的景色。
 
 ### Codex 面板
 
@@ -114,15 +116,15 @@ Gemini 模式需要 [Antigravity CLI](https://antigravity.google/docs/cli/comman
 
 ### 为其他用户准备发布包
 
-运行 `scripts\package-release.ps1` 会在 `artifacts\releases\v2.0.0-preview.18\` 生成本地构建文件，不会上传文件或覆盖已有发布目录。对外发布只需上传 `CodexQuota-net8-x64.exe`。后续发布请递增版本号。
+运行 `scripts\package-release.ps1` 会在 `artifacts\releases\v2.0.0-preview.19\` 生成本地构建文件，不会上传文件或覆盖已有发布目录。对外发布只需上传 `CodexQuota-net8-x64.exe`。后续发布请递增版本号。
 
 公开下载默认使用源码仓库。若源码仓库为私有，可另建一个仅放 EXE 的公开仓库，给用户分发的第一版和后续版本都指定相同的 `-ReleaseRepository`。例如下面的命令中需将 `OWNER/PUBLIC-REPO` 替换为你控制的公开仓库。
 
 ```powershell
-.\scripts\package-release.ps1 -Version 2.0.0-preview.18 -ReleaseRepository OWNER/PUBLIC-REPO
+.\scripts\package-release.ps1 -Version 2.0.0-preview.19 -ReleaseRepository OWNER/PUBLIC-REPO
 ```
 
-在该仓库创建同版本 GitHub Release，标签使用 `v2.0.0-preview.18` 并勾选预发布，正式版使用如 `v2.0.1` 的标签并取消预发布。上传时保留附件原文件名。已分发的程序只查询构建时指定的下载仓库。公开仓库只需提供成品，无需公开源码或分发访问令牌。
+在该仓库创建同版本 GitHub Release，标签使用 `v2.0.0-preview.19` 并勾选预发布，正式版使用如 `v2.0.1` 的标签并取消预发布。上传时保留附件原文件名。已分发的程序只查询构建时指定的下载仓库。公开仓库只需提供成品，无需公开源码或分发访问令牌。
 
 ### 调整原版面板的顶部封面
 

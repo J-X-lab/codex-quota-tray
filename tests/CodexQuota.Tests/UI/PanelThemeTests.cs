@@ -181,6 +181,117 @@ public sealed class PanelThemeTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void BothArcsFollowBeijingMinutesAcrossTimeZonesAndMidnight(bool ridge)
+    {
+        var day = BeijingTime.StartOfDay(Sample().Now);
+        var size = DashboardLayout.Build(Sample() with { PanelTheme = ridge ? PanelTheme.Ridge : PanelTheme.Tide }).Hero.Size;
+        LandscapeLight At(int hour) => LandscapeLight.At(day.AddHours(hour));
+        PointF Position(int hour) => At(hour).Position(ridge, size.Width, size.Height);
+
+        Assert.Equal(At(12), LandscapeLight.At(day.AddHours(12).ToUniversalTime().AddSeconds(59)));
+        Assert.Equal(At(12), LandscapeLight.At(day.AddHours(12).ToOffset(TimeSpan.FromHours(-7))));
+        Assert.Equal(0f, At(6).Progress);
+        Assert.Equal(.5f, At(12).Progress);
+        Assert.Equal(1f, At(18).Progress);
+        Assert.Equal(.5f, At(24).Progress);
+        Assert.Equal(0f, At(12).Night);
+        Assert.Equal(1f, At(24).Night);
+        Assert.Equal(0f, At(5).Strength);
+        Assert.Equal(0f, At(19).Strength);
+        foreach (var center in new[] { 12, 24 })
+        {
+            var secondDifference = Position(center - 1).Y + Position(center + 1).Y - 2 * Position(center).Y;
+            Assert.True(secondDifference > 0);
+            for (var h = center - 4; h <= center + 4; h++)
+            {
+                var p = Position(h);
+                Assert.Equal(center == 24, At(h).Moon);
+                Assert.InRange(p.X, 250, size.Width - 12);
+                Assert.InRange(p.Y, ridge ? 55 : 12, size.Height - 12);
+                Assert.True(p.X > Position(h - 1).X);
+                Assert.InRange(Math.Abs(Position(h - 1).Y + Position(h + 1).Y - 2 * p.Y - secondDifference), 0, .001f);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PausedSceneryRelightsOnTheSameSurfaceWithoutDependingOnUiTheme(bool ridge)
+    {
+        var theme = ridge ? PanelTheme.Ridge : PanelTheme.Tide;
+        var state = Sample() with { PanelTheme = theme, ScenePaused = true };
+        var midnight = BeijingTime.StartOfDay(state.Now);
+        var hero = DashboardLayout.Build(state).Hero;
+        var colors = DashboardColors.For(ResolvedTheme.Light, theme);
+        using var scene = PanelLandscape.Create(colors, hero.Size, 1);
+        using var image = new Bitmap(hero.Right, hero.Bottom);
+        int[] Draw(PanelLandscape surface, DateTimeOffset instant, float seconds = 0, ResolvedTheme mode = ResolvedTheme.Light)
+        {
+            using (var g = Graphics.FromImage(image))
+            using (var d = new DashCanvas(g, DashboardColors.For(mode, theme), 1))
+                surface.Draw(d, hero, state with { Now = instant }, seconds);
+            var pixels = new List<int>();
+            for (var y = 1; y < hero.Height * .64; y += 2)
+            for (var x = 1; x < hero.Width; x += 2)
+                pixels.Add(image.GetPixel(hero.X + x, hero.Y + y).ToArgb());
+            return pixels.ToArray();
+        }
+
+        var noon = midnight.AddHours(12);
+        var sky = Draw(scene, noon);
+        Assert.Equal(sky, Draw(scene, noon.ToUniversalTime().AddSeconds(55)));
+        Assert.Equal(noon.ToUnixTimeSeconds() / 60, scene.Minute);
+        Assert.NotEqual(sky, Draw(scene, noon.AddMinutes(1)));
+        Assert.NotEqual(sky, Draw(scene, midnight));
+        Assert.Equal(sky, Draw(scene, noon));
+        using var dark = PanelLandscape.Create(DashboardColors.For(ResolvedTheme.Dark, theme), hero.Size, 1);
+        Assert.Equal(sky, Draw(dark, noon, mode: ResolvedTheme.Dark));
+        var orb = LandscapeLight.At(noon).Position(ridge, hero.Width, hero.Height);
+        foreach (var seconds in new[] { 0f, 72f, 143f })
+        {
+            Draw(scene, noon, seconds);
+            var center = image.GetPixel(hero.X + (int)orb.X, hero.Y + (int)orb.Y);
+            Assert.True(center.R > 220 && center.G > 145);
+        }
+    }
+
+    [Fact]
+    public void CoastalGlintsMoveWithSunlightWhileTheLighthouseStaysPut()
+    {
+        var s = Sample() with { PanelTheme = PanelTheme.Tide };
+        var hero = DashboardLayout.Build(s).Hero;
+        var colors = DashboardColors.For(ResolvedTheme.Light, s.PanelTheme);
+        using var sea = PanelLandscape.Create(colors, hero.Size, 1);
+        using var image = new Bitmap(hero.Right, hero.Bottom);
+        var day = BeijingTime.StartOfDay(s.Now);
+        // At 10 and 14 the water has identical colours and the light source moves right.
+        var morning = LandscapeLight.At(day.AddHours(10)).Position(false, hero.Width, hero.Height);
+        var afternoon = LandscapeLight.At(day.AddHours(14)).Position(false, hero.Width, hero.Height);
+        int Sum(int x)
+        {
+            var total = 0;
+            for (var i = x - 10; i <= x + 10; i++)
+            for (var j = hero.Bottom - 34; j < hero.Bottom; j++)
+                total += image.GetPixel(hero.Left + i, j).R;
+            return total;
+        }
+        (int Left, int Right, Color Tower) At(int hour)
+        {
+            using (var g = Graphics.FromImage(image))
+            using (var d = new DashCanvas(g, colors, 1))
+                sea.Draw(d, hero, s with { Now = day.AddHours(hour) }, 0);
+            return (Sum((int)morning.X), Sum((int)afternoon.X), image.GetPixel(hero.Left + 291, hero.Top + 92));
+        }
+        var before = At(10);
+        var after = At(14);
+        Assert.True(before.Left > after.Left && after.Right > before.Right);
+        Assert.Equal(before.Tower, after.Tower);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public void SceneFramesAreRepeatableAndOnlyMoveInsideTheHero(bool ridge)
     {
         var theme = ridge ? PanelTheme.Ridge : PanelTheme.Tide;
@@ -250,6 +361,12 @@ public sealed class PanelThemeTests
             panel.Update(s => s with { ScenePaused = true });
             Paint();
             Assert.False(timer.Enabled);
+            var pausedMinute = ridge.Minute;
+            panel.Update(s => s with { Now = s.Now.AddHours(12) });
+            Paint();
+            Assert.Same(ridge, landscape.GetValue(panel));
+            Assert.Equal(pausedMinute + 720, ridge.Minute);
+            Assert.False(timer.Enabled);
             panel.Update(s => s with { PanelTheme = PanelTheme.Tide, ScenePaused = false });
             Paint();
             Assert.Equal(allowed, timer.Enabled);
@@ -271,9 +388,13 @@ public sealed class PanelThemeTests
             Assert.False(timer.Enabled);
             var clock = (System.Diagnostics.Stopwatch)typeof(DashboardForm).GetField("_landscapeTime", flags)!.GetValue(panel)!;
             Assert.False(clock.IsRunning);
+            var hiddenMinute = cached.Minute;
+            panel.Update(s => s with { Now = s.Now.AddHours(3) });
+            Assert.Equal(hiddenMinute, cached.Minute);
             panel.Open(work, false);
             Paint();
             Assert.Same(cached, landscape.GetValue(panel));
+            Assert.Equal(hiddenMinute + 180, cached.Minute);
             panel.Hide();
             panel.Update(s => s with { PanelTheme = PanelTheme.Dial });
             Assert.Null(landscape.GetValue(panel));

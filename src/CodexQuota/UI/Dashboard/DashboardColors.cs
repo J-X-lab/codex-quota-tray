@@ -73,6 +73,11 @@ internal sealed class DashboardColors
     private static readonly DashboardColors TideNight = new(PanelTheme.Tide, true, 0x121C29, 0xEDF3FA,
         0xC1D2E1, 0xA5B2C1, 0x2A3647, 0x9EC7E6, 0x26394F, 0x1D2939, 0x97C8E9, 0xA6CBEB, 0x57779B);
 
+    // Only Ridge extends behind the title and window controls. The switch itself
+    // always reflects the user's UI preference, even when the sky is different.
+    internal DashboardColors Header(DateTimeOffset now) =>
+        Design != PanelTheme.Ridge ? this : LandscapeLight.At(now).Night >= .34f ? RidgeNight : RidgeDay;
+
     internal static DashboardColors For(ResolvedTheme theme, PanelTheme design = PanelTheme.Original)
     {
         var dark = theme == ResolvedTheme.Dark;

@@ -37,12 +37,26 @@ internal static partial class DashboardRenderer
         d.G.Restore(state);
     }
 
+    // At twilight the horizon behind the numbers stays bright after the top of the sky dims.
+    private static (Color Ink, Color Text) ReadoutColors(DashCanvas d, DashboardState s)
+    {
+        if (s.PanelTheme == PanelTheme.Tide) return (Color.White, Rgb(0xE2F1FA));
+        if (s.PanelTheme != PanelTheme.Ridge) return (d.C.Primary, d.C.Text);
+        var night = LandscapeLight.At(s.Now).Night;
+        return night switch
+        {
+            < .27f => (Rgb(0x192D2B), Rgb(0x354A47)),
+            < .62f => (Rgb(0x0F2027), Rgb(0x18282D)),
+            < .74f => (Color.White, Rgb(0x101C21)),
+            _ => (Color.White, Rgb(0xF0F7FB))
+        };
+    }
+
     private static void ThemedQuota(DashCanvas d, DashboardLayout layout, DashboardState s)
     {
         var dial = s.PanelTheme == PanelTheme.Dial;
         var ridge = s.PanelTheme == PanelTheme.Ridge;
-        var ink = s.PanelTheme == PanelTheme.Tide ? Color.White : d.C.Primary;
-        var text = s.PanelTheme == PanelTheme.Tide ? Rgb(0xE2F1FA) : d.C.Text;
+        var (ink, text) = ReadoutColors(d, s);
         var q = s.Snapshot;
         if (q == null)
         {
@@ -116,8 +130,7 @@ internal static partial class DashboardRenderer
 
         var x = tide ? 40 : 22;
         var y = dial ? 124 : tide ? 125 : 68;
-        var ink = tide ? Color.White : d.C.Primary;
-        var text = tide ? Rgb(0xDFEDF5) : d.C.Text;
+        var (ink, text) = ReadoutColors(d, s);
         var titleWidth = Math.Min(dial ? 205 : 155, d.LabelWidth(title, 13, tide) + 2);
         d.Label(title, x, y, titleWidth, 23, 13, ink, tide);
         if (dial)

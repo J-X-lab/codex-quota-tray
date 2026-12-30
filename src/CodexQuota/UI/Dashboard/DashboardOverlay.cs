@@ -67,7 +67,8 @@ internal static partial class DashboardRenderer
             if (t.Action != hover && t.Action != focus) continue;
             var rect = Rectangle.Inflate(t.Bounds, -1, -1);
             var active = t.Action == focus;
-            var tint = t.Selected && t.Action >= DashAction.CloudWeek ? d.C.Token : d.C.Accent;
+            var tint = t.Action is DashAction.Theme or DashAction.Close or DashAction.Pin
+                ? d.C.Header(s.Now).Accent : t.Selected && t.Action >= DashAction.CloudWeek ? d.C.Token : d.C.Accent;
             if (t.Action == DashAction.Theme)
             {
                 if (active) d.Round(rect, rect.Height / 2f, Color.Transparent, tint);
